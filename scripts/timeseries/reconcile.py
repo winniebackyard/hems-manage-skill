@@ -16,6 +16,7 @@ except ImportError:
 
 SUPPLY_FIELDS = ("pv_w", "battery_discharge_w", "grid_import_w")
 DEMAND_FIELDS = ("load_w", "battery_charge_w", "grid_export_w")
+OUTPUT_SCHEMA_VERSION = "hems-timeseries-reconciliation-v1"
 
 
 def _confidence(
@@ -53,11 +54,11 @@ def reconcile_timeseries(payload: dict[str, Any]) -> dict[str, Any]:
     analyzed_hours = 0.0
     valid_intervals: list[dict[str, Any]] = []
 
-    for index, interval in enumerate(validation["intervals"]):
+    for interval in validation["intervals"]:
         if not interval["valid_for_reconciliation"]:
             continue
         duration_h = interval["minutes"] / 60
-        values = points[index]["values"]
+        values = points[interval["start_index"]]["values"]
         for field in POWER_FIELDS:
             energies[field.replace("_w", "_kwh")] += values[field] * duration_h / 1000
         interval_residual = (
@@ -97,7 +98,12 @@ def reconcile_timeseries(payload: dict[str, Any]) -> dict[str, Any]:
 
     confidence, confidence_score = _confidence(validation, valid_ratio, residual_ratio)
     return {
+        "schema_version": OUTPUT_SCHEMA_VERSION,
+        "input_schema_version": validation["input_schema_version"],
+        "interval_semantics": validation["interval_semantics"],
         "period": {
+            "start": points[0]["timestamp_text"],
+            "end": validation["period_end"] or points[-1]["timestamp_text"],
             "sample_count": validation["sample_count"],
             "expected_interval_minutes": validation["expected_interval_minutes"],
             "candidate_interval_count": candidate_count,

@@ -21,6 +21,7 @@ def request_payload():
     for hour in range(17, 22):
         prices[hour] = 1.0
     return {
+        "schema_version": "hems-optimization-v1",
         "load_kwh": load,
         "pv_kwh": pv,
         "import_price_per_kwh": prices,
@@ -65,6 +66,7 @@ class OptimizationTests(unittest.TestCase):
         self.assertGreater(result["comparison"]["self_consumption_change"], 0)
         self.assertLess(result["comparison"]["after"]["peak_grid_import_kw"], 3)
         self.assertGreaterEqual(result["constraints"]["actual_final_soc_kwh"], 1)
+        self.assertEqual(result["schema_version"], "hems-optimization-result-v1")
 
     def test_without_battery_returns_zero_battery_schedule(self):
         payload = request_payload()
@@ -124,6 +126,17 @@ class OptimizationTests(unittest.TestCase):
 
         self.assertEqual(result["hourly"][23]["battery_charge_kwh"], 0)
         self.assertEqual(result["constraints"]["actual_final_soc_kwh"], 1)
+
+    def test_rejects_unknown_fields(self):
+        payload = request_payload()
+        payload["import_price_per_kwhh"] = payload["import_price_per_kwh"]
+        with self.assertRaisesRegex(OptimizationInputError, "unknown field"):
+            optimize_household_energy(payload)
+
+        payload = request_payload()
+        payload["battery"]["cycle_cost"] = 0.1
+        with self.assertRaisesRegex(OptimizationInputError, "unknown field"):
+            optimize_household_energy(payload)
 
 
 if __name__ == "__main__":

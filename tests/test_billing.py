@@ -14,6 +14,7 @@ from billing_engine import BillingInputError, calculate_bill  # noqa: E402
 class BillingTests(unittest.TestCase):
     def _request(self):
         return {
+            "schema_version": "hems-billing-v1",
             "currency": "CNY",
             "points": [
                 {"timestamp": "2026-07-01T00:00:00+08:00", "import_kwh": 10, "export_kwh": 2}
@@ -32,6 +33,7 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(result["tax"], 1.0)
         self.assertEqual(result["total"], 10.6)
         self.assertEqual(result["coverage"]["overall_energy"], 1.0)
+        self.assertEqual(result["schema_version"], "hems-bill-v1")
         self.assertEqual(
             [item["category"] for item in result["line_items"]],
             ["import_energy", "export_credit", "fixed_charge", "tax"],
@@ -161,6 +163,22 @@ class BillingTests(unittest.TestCase):
                 request = self._request()
                 request["tariff"] = {"tiers": tiers}
                 calculate_bill(request)
+
+    def test_rejects_unknown_fields_and_schema_versions(self):
+        request = self._request()
+        request["tariff"]["tax_ratee"] = 0.06
+        with self.assertRaisesRegex(BillingInputError, "unknown field"):
+            calculate_bill(request)
+
+        request = self._request()
+        request["points"][0]["import_kwhh"] = 10
+        with self.assertRaisesRegex(BillingInputError, "unknown field"):
+            calculate_bill(request)
+
+        request = self._request()
+        request["schema_version"] = "hems-billing-v999"
+        with self.assertRaisesRegex(BillingInputError, "schema_version"):
+            calculate_bill(request)
 
 
 if __name__ == "__main__":

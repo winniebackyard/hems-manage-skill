@@ -41,7 +41,18 @@ def timeseries_example() -> dict[str, Any]:
                 "timestamp": (START + timedelta(hours=hour)).isoformat(),
             }
         )
-    return {"points": points, "tariff_per_kwh": 0.6}
+    return {
+        "schema_version": "hems-timeseries-v1",
+        "interval_semantics": "left_endpoint_average",
+        "period_end": (START + timedelta(hours=24)).isoformat(),
+        "site_capabilities": {
+            "pv": "installed",
+            "battery": "absent",
+            "grid_export": "metered",
+        },
+        "points": points,
+        "tariff_per_kwh": 0.6,
+    }
 
 
 def _weather(hour: int) -> dict[str, float]:
@@ -84,6 +95,7 @@ def optimization_example() -> dict[str, Any]:
     pv = [round(3.6 * max(0, 1 - abs(hour - 12) / 6), 2) for hour in range(24)]
     import_prices = [0.9 if 17 <= hour < 21 else 0.5 for hour in range(24)]
     return {
+        "schema_version": "hems-optimization-v1",
         "battery": {
             "capacity_kwh": 5.0,
             "charge_efficiency": 0.95,
@@ -119,6 +131,7 @@ def optimization_example() -> dict[str, Any]:
 def sizing_example() -> dict[str, Any]:
     """Return a request accepted by sizing/system_sizing.py."""
     return {
+        "schema_version": "hems-sizing-v1",
         "battery_backup_hours": 4.0,
         "battery_depth_of_discharge_fraction": 0.8,
         "battery_efficiency_fraction": 0.9,

@@ -22,7 +22,7 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 
 ## 请求路由
 
-任何请求都先经过安全检查。涉及时序数据时，必须先检查数据质量，再进行计费、预测或优化。
+任何请求都先经过安全检查。涉及时序数据时，必须先阅读 `references/data-contracts.md` 并检查数据质量，再进行计费、预测或优化。拒绝未知字段；不得把缺测、未安装和实测零混为一谈。
 
 | 用户需求 | 执行动作 |
 | --- | --- |
@@ -31,7 +31,7 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 将实测功率与类别参考值比较 | 运行 `scripts/compare_measurement.py` |
 | 估算固定功率设备的电量、简单费用或指定因子的碳排 | 运行 `scripts/calculate_energy.py` |
 | 检查光伏、负载、电池和电网瞬时功率流 | 运行 `scripts/analyze_power_flow.py` |
-| 校验带时间戳的数据 | 运行 `scripts/timeseries/validate.py` |
+| 校验带时间戳的数据 | 阅读 `references/data-contracts.md`，运行 `scripts/timeseries/validate.py`，检查 `workflow_readiness` |
 | 核对多通道区间能量并识别缺失通道 | 阅读 `references/energy-reconciliation.md`，运行 `scripts/timeseries/reconcile.py` |
 | 分析峰值、基础负载、费用或自发自用 | 阅读 `references/timeseries-analysis.md`，运行 `scripts/analyze_timeseries.py` |
 | 计算分时、阶梯、需量、固定费用、上网收益和税费 | 阅读 `references/billing.md`，运行 `scripts/billing/calculate_bill.py` |
@@ -92,6 +92,7 @@ python scripts/forecasting/forecast.py load --input forecast-request.json
 
 ```bash
 python scripts/doctor.py
+python scripts/doctor.py --deep
 python scripts/generate_examples.py --output-dir examples
 python scripts/validate_database.py
 ```
@@ -103,6 +104,7 @@ python scripts/validate_database.py
 - 家电分类：`references/appliance-taxonomy.md`
 - 数据库结构：`references/database-schema.md`
 - 数据来源与置信度：`references/data-sources.md`
+- 数据契约、区间语义、拓扑与任务准入：`references/data-contracts.md`
 - P/Q/S/PF：`references/electrical-concepts.md`
 - 时序分析与能量平衡：`references/timeseries-analysis.md`、`references/energy-reconciliation.md`
 - 计费：`references/billing.md`

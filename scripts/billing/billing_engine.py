@@ -9,10 +9,29 @@ from typing import Any
 
 
 EPSILON = 1e-12
+INPUT_SCHEMA_VERSION = "hems-billing-v1"
+OUTPUT_SCHEMA_VERSION = "hems-bill-v1"
+ROOT_FIELDS = {"schema_version", "currency", "points", "tariff"}
+POINT_FIELDS = {"timestamp", "import_kwh", "export_kwh", "demand_kw"}
+TARIFF_FIELDS = {
+    "time_of_use",
+    "tiers",
+    "import_rate_per_kwh",
+    "export_rate_per_kwh",
+    "fixed_charges",
+    "demand_charge",
+    "tax_rate",
+}
 
 
 class BillingInputError(ValueError):
     """Raised when a billing request violates the input contract."""
+
+
+def _reject_unknown(mapping: dict[str, Any], allowed: set[str], path: str) -> None:
+    unknown = sorted(set(mapping) - allowed)
+    if unknown:
+        raise BillingInputError(f"{path} contains unknown field(s): {', '.join(unknown)}")
 
 
 def _number(value: Any, path: str, *, minimum: float = 0.0) -> float:
@@ -79,6 +98,11 @@ def _parse_windows(raw: Any) -> list[dict[str, Any]]:
         path = f"tariff.time_of_use[{index}]"
         if not isinstance(item, dict):
             raise BillingInputError(f"{path} must be an object")
+        _reject_unknown(
+            item,
+            {"name", "days", "start", "end", "import_rate_per_kwh", "export_rate_per_kwh"},
+            path,
+        )
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
             raise BillingInputError(f"{path}.name must be a non-empty string")
@@ -148,6 +172,7 @@ def _parse_tiers(raw: Any) -> list[dict[str, float | None]]:
         path = f"tariff.tiers[{index}]"
         if not isinstance(item, dict):
             raise BillingInputError(f"{path} must be an object")
+        _reject_unknown(item, {"up_to_kwh", "rate_per_kwh"}, path)
         if "rate_per_kwh" not in item:
             raise BillingInputError(f"{path}.rate_per_kwh is required")
         rate = _number(item["rate_per_kwh"], f"{path}.rate_per_kwh")
@@ -182,6 +207,10 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
     """Validate a request and return an itemized deterministic bill."""
     if not isinstance(payload, dict):
         raise BillingInputError("request must be a JSON object")
+    _reject_unknown(payload, ROOT_FIELDS, "request")
+    schema_version = payload.get("schema_version", INPUT_SCHEMA_VERSION)
+    if schema_version != INPUT_SCHEMA_VERSION:
+        raise BillingInputError(f"schema_version must be {INPUT_SCHEMA_VERSION}")
     currency = payload.get("currency")
     if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
         raise BillingInputError("currency must be a three-letter uppercase code")
@@ -191,6 +220,7 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
     tariff = payload.get("tariff")
     if not isinstance(tariff, dict):
         raise BillingInputError("tariff must be an object")
+    _reject_unknown(tariff, TARIFF_FIELDS, "tariff")
 
     windows = _parse_windows(tariff.get("time_of_use"))
     tiers = _parse_tiers(tariff.get("tiers"))
@@ -213,6 +243,7 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
         path = f"points[{index}]"
         if not isinstance(raw, dict):
             raise BillingInputError(f"{path} must be an object")
+        _reject_unknown(raw, POINT_FIELDS, path)
         timestamp = _timestamp(raw.get("timestamp"), f"{path}.timestamp")
         if timestamp in timestamps:
             raise BillingInputError("point timestamps must be unique")
@@ -243,6 +274,7 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
             or not item["name"].strip()
         ):
             raise BillingInputError(f"{path} must have a non-empty name")
+        _reject_unknown(item, {"name", "amount"}, path)
         fixed.append(
             (item["name"].strip(), _number(item.get("amount"), f"{path}.amount"))
         )
@@ -254,6 +286,11 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
     if demand_raw is not None:
         if not isinstance(demand_raw, dict):
             raise BillingInputError("tariff.demand_charge must be an object")
+        _reject_unknown(
+            demand_raw,
+            {"name", "rate_per_kw", "minimum_billable_kw"},
+            "tariff.demand_charge",
+        )
         demand_rate = _number(
             demand_raw.get("rate_per_kw"), "tariff.demand_charge.rate_per_kw"
         )
@@ -431,6 +468,8 @@ def calculate_bill(payload: Any) -> dict[str, Any]:
     subtotal = sum(amount for _, amount in raw_amounts if _ != "tax")
     return {
         "status": "ok",
+        "schema_version": OUTPUT_SCHEMA_VERSION,
+        "input_schema_version": schema_version,
         "currency": currency,
         "period": {
             "start": points[0]["timestamp"].isoformat(),

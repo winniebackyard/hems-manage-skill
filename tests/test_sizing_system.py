@@ -39,6 +39,7 @@ class SystemSizingTests(unittest.TestCase):
             result["recommendations"]["inverter_minimum_continuous_power_kw"], 6.0
         )
         self.assertIn("not an engineering design", result["disclaimer"])
+        self.assertEqual(result["schema_version"], "hems-sizing-result-v1")
 
     def test_zero_backup_hours_returns_no_battery(self):
         result = calculate_system_size(
@@ -97,6 +98,17 @@ class SystemSizingTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(completed.stdout)["status"], "ok")
+
+    def test_rejects_unknown_schema_version(self):
+        with self.assertRaisesRegex(SizingInputError, "schema_version"):
+            calculate_system_size(
+                {
+                    "schema_version": "hems-sizing-v2",
+                    "daily_energy_kwh": 12,
+                    "peak_load_kw": 3,
+                    "peak_sun_hours": 4,
+                }
+            )
 
 
 if __name__ == "__main__":

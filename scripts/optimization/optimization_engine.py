@@ -9,10 +9,30 @@ from typing import Any
 
 HOURS = 24
 EPSILON = 1e-9
+INPUT_SCHEMA_VERSION = "hems-optimization-v1"
+OUTPUT_SCHEMA_VERSION = "hems-optimization-result-v1"
+ROOT_FIELDS = {
+    "schema_version",
+    "load_kwh",
+    "pv_kwh",
+    "import_price_per_kwh",
+    "export_price_per_kwh",
+    "battery",
+    "shiftable_loads",
+    "constraints",
+}
 
 
 class OptimizationInputError(ValueError):
     """Raised when an optimization request violates the input contract."""
+
+
+def _reject_unknown(mapping: dict[str, Any], allowed: set[str], path: str) -> None:
+    unknown = sorted(set(mapping) - allowed)
+    if unknown:
+        raise OptimizationInputError(
+            f"{path} contains unknown field(s): {', '.join(unknown)}"
+        )
 
 
 def _number(value: Any, path: str, *, minimum: float | None = None) -> float:
@@ -68,6 +88,21 @@ def _battery(payload: dict[str, Any]) -> Battery | None:
         return None
     if not isinstance(raw, dict):
         raise OptimizationInputError("battery must be an object or null")
+    _reject_unknown(
+        raw,
+        {
+            "capacity_kwh",
+            "initial_soc_kwh",
+            "min_soc_kwh",
+            "max_soc_kwh",
+            "target_final_soc_kwh",
+            "max_charge_kw",
+            "max_discharge_kw",
+            "charge_efficiency",
+            "discharge_efficiency",
+        },
+        "battery",
+    )
 
     required = ("capacity_kwh", "initial_soc_kwh", "max_charge_kw", "max_discharge_kw")
     missing = [name for name in required if name not in raw]
@@ -178,6 +213,18 @@ def _shift_loads(
         path = f"shiftable_loads[{index}]"
         if not isinstance(raw, dict):
             raise OptimizationInputError(f"{path} must be an object")
+        _reject_unknown(
+            raw,
+            {
+                "id",
+                "power_kw",
+                "duration_hours",
+                "baseline_start",
+                "earliest_start",
+                "latest_end",
+            },
+            path,
+        )
         identifier = raw.get("id")
         if not isinstance(identifier, str) or not identifier.strip():
             raise OptimizationInputError(f"{path}.id must be a non-empty string")
@@ -372,6 +419,10 @@ def optimize_household_energy(payload: Any) -> dict[str, Any]:
     """Validate a request and return a deterministic 24-hour advisory schedule."""
     if not isinstance(payload, dict):
         raise OptimizationInputError("request must be a JSON object")
+    _reject_unknown(payload, ROOT_FIELDS, "request")
+    schema_version = payload.get("schema_version", INPUT_SCHEMA_VERSION)
+    if schema_version != INPUT_SCHEMA_VERSION:
+        raise OptimizationInputError(f"schema_version must be {INPUT_SCHEMA_VERSION}")
     load = _series(payload, "load_kwh")
     pv = _series(payload, "pv_kwh")
     import_price = _series(payload, "import_price_per_kwh")
@@ -422,6 +473,8 @@ def optimize_household_energy(payload: Any) -> dict[str, Any]:
 
     return {
         "status": "ok",
+        "schema_version": OUTPUT_SCHEMA_VERSION,
+        "input_schema_version": schema_version,
         "mode": "advisory_only",
         "horizon_hours": HOURS,
         "hourly": hourly,

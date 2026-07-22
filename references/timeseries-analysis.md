@@ -1,13 +1,14 @@
 # 时序数据分析
 
-预测或优化前，使用 `scripts/analyze_timeseries.py` 分析区间测量数据。
-
-输入至少包含两个时间点。时间戳必须唯一、符合 ISO 8601 且带 UTC 偏移。功率是从当前时间点持续到下一时间点的区间平均值；最后一点使用此前区间的中位时长。
+预测或优化前，先运行 `scripts/timeseries/validate.py`，再使用 `scripts/analyze_timeseries.py` 分析区间测量。输入契约、区间语义、拓扑和任务准入见 `references/data-contracts.md`。
 
 ```bash
+python scripts/timeseries/validate.py --input measurements.json
 python scripts/analyze_timeseries.py --input measurements.json
 ```
 
-输出包括区间与通道覆盖率、能量汇总、峰值、基础负载、负载率、光伏自发自用率、自给率、电网依赖、费用、能量平衡残差、数据间断和稳健高负载异常。
+功率点使用 `left_endpoint_average` 语义。最后一点只有明确提供 `period_end` 时才积分；没有 `period_end` 时，分析周期止于最后时间戳，不推测最后区间。跨数据间断的区间整段排除，不插值。
 
-跨越数据间断的区间不参与电量和费用积分。缺失通道只有在保持报告可计算时才按零处理，并会明确列出；不能把这些零当成实测值。高平衡残差通常表示通道缺失、符号约定不一致或时间不同步，提出控制建议前必须先调查。
+输出包括实际参与分析的区间数和小时数、各通道电量、各通道覆盖小时数、峰值、基础负载、负载率、费用、性能指标、异常和任务准入状态。缺测通道只计算其有证据覆盖的区间；依赖完整通道的自发自用率、能量平衡等指标返回 `null` 并产生警告，不得按零补齐。
+
+`period.end - period.start` 不一定等于 `analyzed_hours`，因为中间间断会被排除。比较不同周期时优先使用 `analyzed_hours` 和通道覆盖率，不要仅根据首尾时间判断数据完整度。

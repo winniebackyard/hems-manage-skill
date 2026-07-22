@@ -15,6 +15,8 @@ from typing import Any, Mapping, TextIO
 DISCLAIMER = (
     "Preliminary estimate only; not an engineering design or installation specification."
 )
+INPUT_SCHEMA_VERSION = "hems-sizing-v1"
+OUTPUT_SCHEMA_VERSION = "hems-sizing-result-v1"
 INPUT_FIELDS = {
     "daily_energy_kwh",
     "peak_load_kw",
@@ -82,9 +84,12 @@ def calculate_system_size(payload: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
         raise SizingInputError("input root must be a JSON object")
 
-    unknown = sorted(set(payload) - INPUT_FIELDS)
+    unknown = sorted(set(payload) - INPUT_FIELDS - {"schema_version"})
     if unknown:
         raise SizingInputError(f"unknown input field(s): {', '.join(unknown)}")
+    schema_version = payload.get("schema_version", INPUT_SCHEMA_VERSION)
+    if schema_version != INPUT_SCHEMA_VERSION:
+        raise SizingInputError(f"schema_version must be {INPUT_SCHEMA_VERSION}")
     missing = sorted({"daily_energy_kwh", "peak_load_kw", "peak_sun_hours"} - set(payload))
     if missing:
         raise SizingInputError(f"missing required field(s): {', '.join(missing)}")
@@ -124,6 +129,8 @@ def calculate_system_size(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "status": "ok",
+        "schema_version": OUTPUT_SCHEMA_VERSION,
+        "input_schema_version": schema_version,
         "estimate_type": "preliminary_system_sizing",
         "disclaimer": DISCLAIMER,
         "inputs": values,

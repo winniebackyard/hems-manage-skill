@@ -68,6 +68,60 @@ class DoctorTests(unittest.TestCase):
                 result = doctor.check_model_bundle(archive_path, ("model.pkl",))
 
         self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["payload_integrity"], "not_checked")
+
+    def test_deep_model_check_reads_payloads_and_reports_crc_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "model.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("model.pkl", b"serialized bytes")
+            with mock.patch.object(zipfile.ZipFile, "testzip", return_value="model.pkl"):
+                result = doctor.check_model_bundle(
+                    archive_path, ("model.pkl",), deep=True
+                )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["payload_integrity"], "error")
+
+    def test_deep_doctor_reports_unavailable_inference_as_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = self._database(root)
+            models = self._models(root)
+            with mock.patch.object(doctor.importlib.util, "find_spec", return_value=None):
+                report = doctor.run_doctor(
+                    root, database_path=database, models_dir=models, deep=True
+                )
+
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["mode"], "deep")
+        self.assertEqual(
+            report["checks"]["forecast_inference"]["status"], "warning"
+        )
+        self.assertTrue(
+            all(
+                item["payload_integrity"] == "ok"
+                for item in report["checks"]["model_bundles"]
+            )
+        )
+
+    def test_inference_smoke_runs_both_models_when_dependencies_exist(self):
+        output = json.dumps(
+            {"status": "ok", "forecast_method": "learned_model", "points": [{}] * 24}
+        )
+        completed = mock.Mock(returncode=0, stdout=output, stderr="")
+        dependencies = {"status": "ok", "missing": [], "packages": []}
+        with mock.patch.object(
+            doctor, "check_optional_dependencies", return_value=dependencies
+        ), mock.patch.object(doctor.subprocess, "run", return_value=completed) as runner:
+            result = doctor.check_forecast_inference(
+                SKILL_DIR, SKILL_DIR / "assets" / "models"
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["executed"])
+        self.assertEqual([item["model"] for item in result["models"]], ["load", "pv"])
+        self.assertEqual(runner.call_count, 2)
 
     def test_missing_table_and_model_member_fail_core_checks(self):
         with tempfile.TemporaryDirectory() as directory:

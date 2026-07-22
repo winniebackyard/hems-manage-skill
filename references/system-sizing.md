@@ -6,7 +6,7 @@
 python scripts/sizing/system_sizing.py --input request.json
 ```
 
-输入可来自 JSON 文件或标准输入，`--output result.json` 写入文件。成功退出码为 0；输入/输出错误返回 `status: "error"`，退出码为 2。比例使用小数，例如 14% 写作 `0.14`，未知字段会被拒绝。
+输入可来自 JSON 文件或标准输入，`--output result.json` 写入文件。输入版本为 `hems-sizing-v1`，结果版本为 `hems-sizing-result-v1`。成功退出码为 0；输入/输出错误返回 `status: "error"`，退出码为 2。比例使用小数，例如 14% 写作 `0.14`，未知字段会被拒绝。
 
 | 字段 | 单位 | 必需 | 默认值 |
 | --- | --- | --- | --- |

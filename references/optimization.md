@@ -6,6 +6,8 @@
 python scripts/optimization/optimize.py --input request.json --output result.json
 ```
 
+输入版本为 `hems-optimization-v1`；结果版本为 `hems-optimization-result-v1`。根对象、电池、约束和可转移负载中的未知字段会被拒绝。
+
 `load_kwh`、`pv_kwh`、`import_price_per_kwh` 等曲线必须各有 24 个有限非负数，每项代表一个本地整点小时。电量单位为 kWh，功率限制为 kW，电价为币种/kWh。调用方负责币种和时区一致。
 
 `export_price_per_kwh` 可省略，默认全时段为零。`battery`、`shiftable_loads` 和 `constraints` 可选；没有电池时不进行电池调度。电池 SOC 边界默认为 0 和容量，充放电效率默认 0.95，期末 SOC 默认等于初始 SOC。
