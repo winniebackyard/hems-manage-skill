@@ -37,6 +37,7 @@ ROOT_FIELDS = {
     "flow_deadband_w",
     "site_capabilities",
     "tariff_per_kwh",
+    "provenance",
 }
 POINT_FIELDS = {"timestamp", "tariff_per_kwh", *POWER_FIELDS}
 CAPABILITY_VALUES = {
@@ -50,6 +51,18 @@ DEFAULT_CAPABILITIES = {
     "grid_export": "unknown",
 }
 USABLE_STATES = {"present", "zero", "not_applicable"}
+PROVENANCE_FIELDS = {
+    "adapter_schema_version",
+    "source_type",
+    "source_id",
+    "source_name",
+    "record_counts",
+    "channel_mappings",
+    "quality",
+    "transformations",
+    "warnings",
+    "validation_summary",
+}
 
 
 def _reject_unknown(mapping: dict[str, Any], allowed: set[str], path: str) -> None:
@@ -116,6 +129,27 @@ def _capabilities(raw: Any) -> dict[str, str]:
             raise ValueError(f"site_capabilities.{name} must be one of: {allowed}")
         result[name] = value
     return result
+
+
+def _provenance(raw: Any) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("provenance must be an object")
+    _reject_unknown(raw, PROVENANCE_FIELDS, "provenance")
+    for field in ("adapter_schema_version", "source_type", "source_id"):
+        value = raw.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"provenance.{field} must be a non-empty string")
+    for field in ("record_counts", "channel_mappings", "quality"):
+        if field in raw and not isinstance(raw[field], dict):
+            raise ValueError(f"provenance.{field} must be an object")
+    for field in ("transformations", "warnings"):
+        if field in raw and not isinstance(raw[field], list):
+            raise ValueError(f"provenance.{field} must be an array")
+    if "validation_summary" in raw and not isinstance(raw["validation_summary"], dict):
+        raise ValueError("provenance.validation_summary must be an object")
+    return raw
 
 
 def _not_applicable(field: str, capabilities: dict[str, str]) -> bool:
@@ -207,6 +241,7 @@ def _prepare_timeseries(payload: dict[str, Any]) -> tuple[dict[str, Any], list[d
     if not isinstance(raw_points, list) or not raw_points:
         raise ValueError("points must be a non-empty array")
     capabilities = _capabilities(payload.get("site_capabilities"))
+    provenance = _provenance(payload.get("provenance"))
     tolerance_ratio = _positive_number(
         payload.get("interval_tolerance_ratio", 0.05), "interval_tolerance_ratio"
     )
@@ -452,6 +487,7 @@ def _prepare_timeseries(payload: dict[str, Any]) -> tuple[dict[str, Any], list[d
         "input_schema_version": input_schema,
         "interval_semantics": INTERVAL_SEMANTICS,
         "site_capabilities": capabilities,
+        "provenance": provenance,
         "flow_deadband_w": flow_deadband_w,
         "sample_count": sample_count,
         "is_sorted": is_sorted,

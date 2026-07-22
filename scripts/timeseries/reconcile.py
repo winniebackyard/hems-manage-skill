@@ -101,6 +101,7 @@ def reconcile_timeseries(payload: dict[str, Any]) -> dict[str, Any]:
         "schema_version": OUTPUT_SCHEMA_VERSION,
         "input_schema_version": validation["input_schema_version"],
         "interval_semantics": validation["interval_semantics"],
+        "provenance": validation["provenance"],
         "period": {
             "start": points[0]["timestamp_text"],
             "end": validation["period_end"] or points[-1]["timestamp_text"],

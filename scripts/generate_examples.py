@@ -89,6 +89,32 @@ def forecast_example() -> dict[str, Any]:
     }
 
 
+def ingestion_mapping_example() -> dict[str, Any]:
+    """Return a CSV mapping accepted by ingestion/normalize.py."""
+    return {
+        "schema_version": "hems-ingestion-mapping-v1",
+        "source_type": "csv",
+        "source_id": "main-meter-export",
+        "timestamp": {
+            "field": "timestamp",
+            "format": "iso8601",
+            "timezone": "Asia/Shanghai",
+        },
+        "channels": {
+            "load_w": {"source": "load_kw", "unit": "kW"},
+            "pv_w": {"source": "pv_w", "unit": "W"},
+            "grid_import_w": {"source": "grid_import_w", "unit": "W"},
+        },
+        "site_capabilities": {
+            "pv": "installed",
+            "battery": "absent",
+            "grid_export": "not_applicable",
+        },
+        "expected_interval_minutes": 60,
+        "final_interval_minutes": 60,
+    }
+
+
 def optimization_example() -> dict[str, Any]:
     """Return a request accepted by optimization/optimize.py."""
     load = [0.55 + (0.8 if hour in {7, 18, 19} else 0) for hour in range(24)]
@@ -146,6 +172,7 @@ def sizing_example() -> dict[str, Any]:
 GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "appliance": appliance_example,
     "forecast": forecast_example,
+    "ingestion-mapping": ingestion_mapping_example,
     "optimization": optimization_example,
     "sizing": sizing_example,
     "timeseries": timeseries_example,

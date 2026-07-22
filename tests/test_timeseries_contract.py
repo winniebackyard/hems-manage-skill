@@ -42,6 +42,20 @@ class TimeseriesContractTests(unittest.TestCase):
         self.assertEqual(reconciliation["period"]["analyzed_hours"], 23.0)
         self.assertEqual(analysis["energy"], reconciliation["energy"])
 
+    def test_analysis_and_reconciliation_preserve_provenance(self):
+        payload = timeseries_example()
+        payload["provenance"] = {
+            "adapter_schema_version": "hems-ingestion-v1",
+            "source_type": "csv",
+            "source_id": "meter-export",
+        }
+
+        analysis = analyze_timeseries(payload)
+        reconciliation = reconcile_timeseries(payload)
+
+        self.assertEqual(analysis["provenance"], payload["provenance"])
+        self.assertEqual(reconciliation["provenance"], payload["provenance"])
+
 
 if __name__ == "__main__":
     unittest.main()

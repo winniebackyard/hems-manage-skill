@@ -26,6 +26,7 @@ class ExampleGenerationTests(unittest.TestCase):
         expected = [
             "appliance.json",
             "forecast.json",
+            "ingestion-mapping.json",
             "optimization.json",
             "sizing.json",
             "timeseries.json",

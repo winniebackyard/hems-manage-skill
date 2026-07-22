@@ -31,6 +31,7 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 将实测功率与类别参考值比较 | 运行 `scripts/compare_measurement.py` |
 | 估算固定功率设备的电量、简单费用或指定因子的碳排 | 运行 `scripts/calculate_energy.py` |
 | 检查光伏、负载、电池和电网瞬时功率流 | 运行 `scripts/analyze_power_flow.py` |
+| 导入 CSV 或 Home Assistant 历史数据 | 阅读 `references/ingestion.md`，运行 `scripts/ingestion/normalize.py`，再校验输出 |
 | 校验带时间戳的数据 | 阅读 `references/data-contracts.md`，运行 `scripts/timeseries/validate.py`，检查 `workflow_readiness` |
 | 核对多通道区间能量并识别缺失通道 | 阅读 `references/energy-reconciliation.md`，运行 `scripts/timeseries/reconcile.py` |
 | 分析峰值、基础负载、费用或自发自用 | 阅读 `references/timeseries-analysis.md`，运行 `scripts/analyze_timeseries.py` |
@@ -55,6 +56,7 @@ python scripts/appliance_lookup.py refrigerator --mode compressor_running
 python scripts/compare_measurement.py refrigerator --active-power-w 180 --mode compressor_running
 python scripts/calculate_energy.py --power-w 1000 --hours-per-day 2 --days 30 --tariff-per-kwh 0.6 --carbon-kg-per-kwh 0.58
 python scripts/generate_examples.py --output-dir examples
+python scripts/ingestion/normalize.py --input meter.csv --mapping mapping.json --output measurements.json
 python scripts/timeseries/validate.py --input examples/timeseries.json
 ```
 
@@ -105,6 +107,7 @@ python scripts/validate_database.py
 - 数据库结构：`references/database-schema.md`
 - 数据来源与置信度：`references/data-sources.md`
 - 数据契约、区间语义、拓扑与任务准入：`references/data-contracts.md`
+- CSV 与 Home Assistant 数据导入：`references/ingestion.md`
 - P/Q/S/PF：`references/electrical-concepts.md`
 - 时序分析与能量平衡：`references/timeseries-analysis.md`、`references/energy-reconciliation.md`
 - 计费：`references/billing.md`

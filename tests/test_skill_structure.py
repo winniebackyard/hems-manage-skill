@@ -19,6 +19,7 @@ class SkillStructureTests(unittest.TestCase):
             "references/database-schema.md",
             "references/data-sources.md",
             "references/data-contracts.md",
+            "references/ingestion.md",
             "references/safety-boundaries.md",
             "references/forecasting.md",
             "scripts/forecasting/pv_predict.py",
@@ -29,9 +30,11 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/forecasting/load_model.py",
             "scripts/forecasting/requirements.txt",
             "scripts/forecasting/requirements-training.txt",
+            "scripts/ingestion/normalize.py",
             "assets/models/PV_model.zip",
             "assets/models/load_model.zip",
             ".github/workflows/test.yml",
+            "requirements.txt",
             "requirements-dev.txt",
         ]
         missing = [relative for relative in required if not (SKILL_DIR / relative).is_file()]
@@ -78,6 +81,7 @@ class SkillStructureTests(unittest.TestCase):
         )
         self.assertIn("references/data-contracts.md", content)
         self.assertIn("doctor.py --deep", content)
+        self.assertIn("scripts/ingestion/normalize.py", content)
 
 
 if __name__ == "__main__":
