@@ -11,12 +11,14 @@ sys.path.insert(0, str(SKILL_DIR / "scripts"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "forecasting"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "optimization"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "sizing"))
+sys.path.insert(0, str(SKILL_DIR / "scripts" / "timeseries"))
 
 from analyze_timeseries import analyze_timeseries  # noqa: E402
 from forecast_input import load_forecast_request  # noqa: E402
 from generate_examples import generate_examples  # noqa: E402
 from optimization_engine import optimize_household_energy  # noqa: E402
 from system_sizing import calculate_system_size  # noqa: E402
+from validate import validate_timeseries  # noqa: E402
 
 
 class ExampleGenerationTests(unittest.TestCase):
@@ -44,9 +46,17 @@ class ExampleGenerationTests(unittest.TestCase):
             root = Path(directory)
             timeseries = json.loads((root / "timeseries.json").read_text())
             analysis = analyze_timeseries(timeseries)
+            validation = validate_timeseries(timeseries)
             forecast = load_forecast_request(root / "forecast.json")
 
         self.assertEqual(analysis["period"]["sample_count"], 24)
+        self.assertTrue(validation["valid"], validation)
+        self.assertTrue(
+            all(
+                coverage["coverage_ratio"] == 1.0
+                for coverage in validation["field_coverage"].values()
+            )
+        )
         self.assertEqual(len(forecast.history), 168)
         self.assertEqual(len(forecast.future), 24)
         self.assertEqual(

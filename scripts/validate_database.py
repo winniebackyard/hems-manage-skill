@@ -67,12 +67,23 @@ def validate_database(database_path: Path) -> dict[str, Any]:
 
         rows = connection.execute(
             """
-            SELECT p.*, a.canonical_name
+            SELECT p.*, a.canonical_name, s.kind AS source_kind
             FROM operating_profiles p
             JOIN appliance_types a ON a.id = p.appliance_type_id
+            JOIN sources s ON s.id = p.source_id
             ORDER BY p.id
             """
         ).fetchall()
+        counts["profiles_with_sample_count"] = sum(
+            row["sample_count"] is not None for row in rows
+        )
+        counts["empirical_profiles"] = sum(
+            row["source_kind"] == "empirical" for row in rows
+        )
+        counts["empirical_profiles_with_sample_count"] = sum(
+            row["source_kind"] == "empirical" and row["sample_count"] is not None
+            for row in rows
+        )
         for row in rows:
             label = f"profile {row['id']} ({row['canonical_name']}/{row['mode']})"
             active = (
@@ -109,8 +120,13 @@ def validate_database(database_path: Path) -> dict[str, Any]:
                 errors.append(f"{label}: apparent power is below active power")
             if row["confidence"] not in VALID_CONFIDENCE:
                 errors.append(f"{label}: invalid confidence '{row['confidence']}'")
-            if row["sample_count"] is None:
-                warnings.append(f"{label}: sample_count is not available")
+            sample_count = row["sample_count"]
+            if sample_count is not None and (
+                not isinstance(sample_count, int) or sample_count <= 0
+            ):
+                errors.append(f"{label}: sample_count must be a positive integer")
+            if row["source_kind"] == "empirical" and row["sample_count"] is None:
+                warnings.append(f"{label}: empirical source has no sample_count")
 
         foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
         for row in foreign_key_errors:

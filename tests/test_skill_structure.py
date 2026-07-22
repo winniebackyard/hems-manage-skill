@@ -65,6 +65,15 @@ class SkillStructureTests(unittest.TestCase):
         self.assertIn("168", content)
         self.assertIn("24", content)
 
+    def test_skill_documents_runnable_common_commands(self):
+        content = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("appliance_lookup.py refrigerator", content)
+        self.assertIn("--active-power-w 180", content)
+        self.assertIn("--hours-per-day 2", content)
+        self.assertIn(
+            "timeseries/validate.py --input examples/timeseries.json", content
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

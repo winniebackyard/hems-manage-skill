@@ -1,6 +1,6 @@
 # 光伏与负载预测
 
-Skill 包含训练后的光伏、家庭负载模型及原始训练程序。
+Skill 包含可直接运行的光伏和家庭负载模型，以及完整的光伏训练程序。负载侧保留模型来源程序，但不包含完整的重新训练链路。
 
 ## 运行环境
 
@@ -29,6 +29,10 @@ python scripts/forecasting/forecast.py load --input request.json --output load-r
 
 成功结果包含结构版本、模型包 SHA-256、单位、警告和 24 个预测点。光伏夜间辐照为零时输出强制为零，并应用训练时的斜率与锚点配置。负载输出 P10/P50/P90；若学习模型 P50 与近期历史尺度明显不符，会明确切换为 `seasonal_naive_scale_guard`，使用过去七天同小时经验分位数。
 
-`pv_predict.py` 是原始 TensorFlow 光伏训练程序。`load_predict.py` 保留为负载模型来源记录，但原始训练依赖的 `feature_engineering.py` 和 `user_profile.py` 未提供；运行时推理已自包含，重新训练仍需补齐或替换这些实现。
+## 训练边界
+
+- 运行时推理已自包含；安装 `scripts/forecasting/requirements.txt` 后，可直接使用内置光伏和负载模型。
+- `pv_predict.py` 是原始 TensorFlow 光伏训练程序，训练依赖见 `scripts/forecasting/requirements-training.txt`。
+- `load_predict.py` 仅保留为负载模型来源记录。原始训练依赖的 `feature_engineering.py` 和 `user_profile.py` 未提供，重新训练前必须补齐或替换这些实现。
 
 训练可能消耗大量 CPU、内存和磁盘。预测对缺失值、单位、时区和分布漂移敏感。光伏预测必须使用可信辐照预测；用于自动化或财务决策前，必须用站点留出数据验证。

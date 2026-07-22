@@ -68,8 +68,48 @@ class ValidateDatabaseTests(unittest.TestCase):
             report = validate_database(database_path)
             self.assertTrue(report["valid"])
             self.assertEqual(report["errors"], [])
+            self.assertEqual(report["warnings"], [])
+            self.assertEqual(report["counts"]["profiles_with_sample_count"], 0)
+            self.assertEqual(report["counts"]["empirical_profiles"], 0)
         finally:
             temp_dir.cleanup()
+
+    def test_warns_when_empirical_profile_has_no_sample_count(self):
+        payload = seed()
+        payload["sources"][0]["kind"] = "empirical"
+        temp_dir, database_path = self._build(payload)
+        try:
+            report = validate_database(database_path)
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["counts"]["empirical_profiles"], 1)
+            self.assertEqual(
+                report["counts"]["empirical_profiles_with_sample_count"], 0
+            )
+            self.assertEqual(len(report["warnings"]), 1)
+            self.assertIn("empirical source has no sample_count", report["warnings"][0])
+        finally:
+            temp_dir.cleanup()
+
+    def test_rejects_invalid_sample_count(self):
+        for sample_count in (0, 1.5):
+            with self.subTest(sample_count=sample_count):
+                payload = seed()
+                payload["appliances"][0]["profiles"][0][
+                    "sample_count"
+                ] = sample_count
+                temp_dir, database_path = self._build(payload)
+                try:
+                    report = validate_database(database_path)
+                    self.assertFalse(report["valid"])
+                    self.assertTrue(
+                        any(
+                            "sample_count must be a positive integer" in error
+                            for error in report["errors"]
+                        ),
+                        report,
+                    )
+                finally:
+                    temp_dir.cleanup()
 
     def test_reports_inverted_active_power_range(self):
         temp_dir, database_path = self._build(seed(200, 100, 50))

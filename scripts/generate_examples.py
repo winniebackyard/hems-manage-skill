@@ -32,6 +32,8 @@ def timeseries_example() -> dict[str, Any]:
         local_surplus = pv_w - load_w
         points.append(
             {
+                "battery_charge_w": 0,
+                "battery_discharge_w": 0,
                 "grid_export_w": max(0, local_surplus),
                 "grid_import_w": max(0, -local_surplus),
                 "load_w": load_w,

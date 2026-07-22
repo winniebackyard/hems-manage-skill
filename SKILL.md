@@ -46,6 +46,20 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 生成合法示例 JSON | 运行 `scripts/generate_examples.py --output-dir <目录>` |
 | 构建或审计家电数据库 | 运行 `scripts/build_database.py` 或 `scripts/validate_database.py` |
 
+## 常用命令
+
+命令参数不确定时先运行对应脚本的 `--help`。以下命令可从 Skill 根目录直接执行：
+
+```bash
+python scripts/appliance_lookup.py refrigerator --mode compressor_running
+python scripts/compare_measurement.py refrigerator --active-power-w 180 --mode compressor_running
+python scripts/calculate_energy.py --power-w 1000 --hours-per-day 2 --days 30 --tariff-per-kwh 0.6 --carbon-kg-per-kwh 0.58
+python scripts/generate_examples.py --output-dir examples
+python scripts/timeseries/validate.py --input examples/timeseries.json
+```
+
+电价和碳排因子仅为命令格式示例；实际分析必须替换为用户确认且有来源的值。
+
 ## 数据与计算规则
 
 - 家电名称支持中文和英文别名。必须区分启动、待机、加热、制冷和稳态运行模式，并报告来源与置信度。
