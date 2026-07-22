@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "id": "engineering-baseline-v1",
+      "title": "HEMS category-level engineering baseline v1",
+      "url": "urn:hems-manager:engineering-baseline-v1",
+      "kind": "engineering_estimate",
+      "license": "provisional",
+      "notes": "Broad 230 V / 50 Hz household ranges for triage. Replace with measured regional or model-specific profiles when available."
+    }
+  ],
+  "appliances": [
+    {
+      "canonical_name": "refrigerator", "name_zh": "冰箱", "category": "cold_appliances", "load_type": "nonlinear_inductive",
+      "aliases": ["fridge", "冷藏柜"],
+      "profiles": [
+        {"mode": "compressor_running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 70, "typical": 140, "max": 260}, "reactive_power_var": {"min": 20, "typical": 75, "max": 180}, "power_factor": {"min": 0.55, "typical": 0.78, "max": 0.95}, "startup_peak_w": 1200, "source_id": "engineering-baseline-v1", "confidence": "low"},
+        {"mode": "standby", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1, "typical": 3, "max": 10}, "reactive_power_var": {"min": 0, "typical": 1, "max": 6}, "power_factor": {"min": 0.4, "typical": 0.7, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}
+      ]
+    },
+    {
+      "canonical_name": "freezer", "name_zh": "冰柜", "category": "cold_appliances", "load_type": "nonlinear_inductive", "aliases": ["deep freezer", "冷冻柜"],
+      "profiles": [{"mode": "compressor_running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 80, "typical": 180, "max": 400}, "reactive_power_var": {"min": 25, "typical": 100, "max": 260}, "power_factor": {"min": 0.5, "typical": 0.78, "max": 0.95}, "startup_peak_w": 1600, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "air_conditioner", "name_zh": "空调", "category": "space_conditioning", "load_type": "nonlinear_inductive", "aliases": ["ac", "aircon", "分体空调"],
+      "profiles": [{"mode": "cooling", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 350, "typical": 1200, "max": 3500}, "reactive_power_var": {"min": 50, "typical": 350, "max": 1600}, "power_factor": {"min": 0.7, "typical": 0.9, "max": 0.99}, "startup_peak_w": 5000, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "heat_pump", "name_zh": "热泵", "category": "space_conditioning", "load_type": "nonlinear_inductive", "aliases": ["heatpump", "空气源热泵"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 500, "typical": 1800, "max": 5000}, "reactive_power_var": {"min": 80, "typical": 500, "max": 2200}, "power_factor": {"min": 0.7, "typical": 0.9, "max": 0.99}, "startup_peak_w": 7000, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "electric_fan", "name_zh": "电风扇", "category": "space_conditioning", "load_type": "inductive", "aliases": ["fan", "风扇"],
+      "profiles": [{"mode": "running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 20, "typical": 55, "max": 150}, "reactive_power_var": {"min": 10, "typical": 35, "max": 100}, "power_factor": {"min": 0.5, "typical": 0.8, "max": 0.95}, "startup_peak_w": 300, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "dehumidifier", "name_zh": "除湿机", "category": "space_conditioning", "load_type": "nonlinear_inductive", "aliases": ["除湿器"],
+      "profiles": [{"mode": "running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 150, "typical": 400, "max": 900}, "reactive_power_var": {"min": 30, "typical": 130, "max": 400}, "power_factor": {"min": 0.65, "typical": 0.86, "max": 0.98}, "startup_peak_w": 1800, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "washing_machine", "name_zh": "洗衣机", "category": "laundry", "load_type": "nonlinear_inductive", "aliases": ["washer", "clothes washer"],
+      "profiles": [
+        {"mode": "washing", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 100, "typical": 400, "max": 900}, "reactive_power_var": {"min": 20, "typical": 120, "max": 450}, "power_factor": {"min": 0.55, "typical": 0.82, "max": 0.98}, "startup_peak_w": 1800, "source_id": "engineering-baseline-v1", "confidence": "low"},
+        {"mode": "water_heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1200, "typical": 1800, "max": 2400}, "reactive_power_var": {"min": 0, "typical": 40, "max": 180}, "power_factor": {"min": 0.9, "typical": 0.98, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}
+      ]
+    },
+    {
+      "canonical_name": "clothes_dryer", "name_zh": "干衣机", "category": "laundry", "load_type": "mixed", "aliases": ["dryer", "烘干机"],
+      "profiles": [{"mode": "drying", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 800, "typical": 2200, "max": 5000}, "reactive_power_var": {"min": 20, "typical": 180, "max": 700}, "power_factor": {"min": 0.75, "typical": 0.95, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "electric_iron", "name_zh": "电熨斗", "category": "laundry", "load_type": "resistive", "aliases": ["iron", "熨斗"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 800, "typical": 1600, "max": 2600}, "reactive_power_var": {"min": 0, "typical": 20, "max": 120}, "power_factor": {"min": 0.95, "typical": 0.99, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "dishwasher", "name_zh": "洗碗机", "category": "kitchen", "load_type": "mixed", "aliases": ["洗碟机"],
+      "profiles": [{"mode": "cycle", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 80, "typical": 1400, "max": 2500}, "reactive_power_var": {"min": 10, "typical": 100, "max": 450}, "power_factor": {"min": 0.65, "typical": 0.94, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "microwave_oven", "name_zh": "微波炉", "category": "kitchen", "load_type": "nonlinear_inductive", "aliases": ["microwave"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 700, "typical": 1300, "max": 2200}, "reactive_power_var": {"min": 80, "typical": 350, "max": 900}, "power_factor": {"min": 0.6, "typical": 0.85, "max": 0.98}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "induction_cooktop", "name_zh": "电磁炉", "category": "kitchen", "load_type": "nonlinear", "aliases": ["induction hob", "电磁灶"],
+      "profiles": [{"mode": "cooking", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 300, "typical": 1800, "max": 3500}, "reactive_power_var": {"min": 0, "typical": 160, "max": 700}, "power_factor": {"min": 0.75, "typical": 0.94, "max": 0.99}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "electric_oven", "name_zh": "电烤箱", "category": "kitchen", "load_type": "resistive", "aliases": ["oven", "烤箱"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1000, "typical": 2200, "max": 5000}, "reactive_power_var": {"min": 0, "typical": 30, "max": 180}, "power_factor": {"min": 0.95, "typical": 0.99, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "electric_kettle", "name_zh": "电热水壶", "category": "kitchen", "load_type": "resistive", "aliases": ["kettle", "烧水壶"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1000, "typical": 1800, "max": 2400}, "reactive_power_var": {"min": 0, "typical": 15, "max": 100}, "power_factor": {"min": 0.97, "typical": 0.995, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "rice_cooker", "name_zh": "电饭煲", "category": "kitchen", "load_type": "resistive", "aliases": ["rice cooker", "电饭锅"],
+      "profiles": [{"mode": "cooking", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 300, "typical": 800, "max": 1600}, "reactive_power_var": {"min": 0, "typical": 15, "max": 100}, "power_factor": {"min": 0.95, "typical": 0.99, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "coffee_maker", "name_zh": "咖啡机", "category": "kitchen", "load_type": "mixed", "aliases": ["coffeemaker", "咖啡壶"],
+      "profiles": [{"mode": "brewing", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 500, "typical": 1200, "max": 2000}, "reactive_power_var": {"min": 0, "typical": 30, "max": 180}, "power_factor": {"min": 0.9, "typical": 0.98, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "electric_water_heater", "name_zh": "电热水器", "category": "water_heating", "load_type": "resistive", "aliases": ["water heater", "储水式热水器"],
+      "profiles": [{"mode": "heating", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1200, "typical": 2500, "max": 8000}, "reactive_power_var": {"min": 0, "typical": 30, "max": 250}, "power_factor": {"min": 0.95, "typical": 0.99, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "television", "name_zh": "电视机", "category": "electronics", "load_type": "nonlinear", "aliases": ["tv", "电视"],
+      "profiles": [{"mode": "on", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 30, "typical": 100, "max": 400}, "reactive_power_var": {"min": 5, "typical": 30, "max": 160}, "power_factor": {"min": 0.55, "typical": 0.85, "max": 0.99}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "desktop_computer", "name_zh": "台式电脑", "category": "electronics", "load_type": "nonlinear", "aliases": ["desktop", "pc", "电脑主机"],
+      "profiles": [{"mode": "active", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 60, "typical": 250, "max": 1000}, "reactive_power_var": {"min": 10, "typical": 60, "max": 350}, "power_factor": {"min": 0.6, "typical": 0.9, "max": 0.99}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "laptop_computer", "name_zh": "笔记本电脑", "category": "electronics", "load_type": "nonlinear", "aliases": ["laptop", "notebook", "笔记本"],
+      "profiles": [{"mode": "charging_and_active", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 20, "typical": 65, "max": 240}, "reactive_power_var": {"min": 3, "typical": 15, "max": 80}, "power_factor": {"min": 0.55, "typical": 0.88, "max": 0.99}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "wifi_router", "name_zh": "无线路由器", "category": "electronics", "load_type": "nonlinear", "aliases": ["router", "路由器"],
+      "profiles": [{"mode": "on", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 4, "typical": 12, "max": 35}, "reactive_power_var": {"min": 1, "typical": 5, "max": 20}, "power_factor": {"min": 0.45, "typical": 0.75, "max": 0.98}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "led_lamp", "name_zh": "LED灯", "category": "lighting", "load_type": "nonlinear", "aliases": ["led light", "led bulb", "LED照明"],
+      "profiles": [{"mode": "on", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 3, "typical": 10, "max": 50}, "reactive_power_var": {"min": 0, "typical": 4, "max": 25}, "power_factor": {"min": 0.45, "typical": 0.8, "max": 0.98}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "vacuum_cleaner", "name_zh": "吸尘器", "category": "cleaning", "load_type": "nonlinear_inductive", "aliases": ["vacuum"],
+      "profiles": [{"mode": "running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 400, "typical": 1200, "max": 2400}, "reactive_power_var": {"min": 80, "typical": 300, "max": 900}, "power_factor": {"min": 0.6, "typical": 0.88, "max": 0.98}, "startup_peak_w": 3500, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "air_purifier", "name_zh": "空气净化器", "category": "cleaning", "load_type": "nonlinear_inductive", "aliases": ["air cleaner", "净化器"],
+      "profiles": [{"mode": "running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 5, "typical": 45, "max": 180}, "reactive_power_var": {"min": 2, "typical": 18, "max": 80}, "power_factor": {"min": 0.5, "typical": 0.82, "max": 0.98}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "hair_dryer", "name_zh": "吹风机", "category": "personal_care", "load_type": "mixed", "aliases": ["hairdryer", "电吹风"],
+      "profiles": [{"mode": "hot", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 800, "typical": 1600, "max": 2400}, "reactive_power_var": {"min": 5, "typical": 40, "max": 180}, "power_factor": {"min": 0.9, "typical": 0.98, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "water_pump", "name_zh": "水泵", "category": "motor_loads", "load_type": "inductive", "aliases": ["pump", "增压泵"],
+      "profiles": [{"mode": "running", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 120, "typical": 750, "max": 3000}, "reactive_power_var": {"min": 80, "typical": 420, "max": 1800}, "power_factor": {"min": 0.45, "typical": 0.78, "max": 0.95}, "startup_peak_w": 9000, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    },
+    {
+      "canonical_name": "ev_charger", "name_zh": "电动汽车充电桩", "category": "mobility", "load_type": "nonlinear", "aliases": ["evse", "car charger", "充电桩"],
+      "profiles": [{"mode": "charging", "region": "global", "voltage_v": 230, "frequency_hz": 50, "active_power_w": {"min": 1400, "typical": 7000, "max": 22000}, "reactive_power_var": {"min": 0, "typical": 350, "max": 2200}, "power_factor": {"min": 0.9, "typical": 0.98, "max": 1.0}, "source_id": "engineering-baseline-v1", "confidence": "low"}]
+    }
+  ]
+}

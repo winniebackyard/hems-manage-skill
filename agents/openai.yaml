@@ -1,0 +1,7 @@
+interface:
+  display_name: "家庭能源管理"
+  short_description: "分析、计费、预测并优化家庭能源"
+  default_prompt: "使用 $hems-manager，以实测证据和确定性工具分析这项家庭能源需求，并给出包含假设、限制与安全边界的简明建议。"
+
+policy:
+  allow_implicit_invocation: true

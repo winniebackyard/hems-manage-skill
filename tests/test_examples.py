@@ -1,0 +1,76 @@
+import json
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+sys.path.insert(0, str(SKILL_DIR / "scripts" / "forecasting"))
+sys.path.insert(0, str(SKILL_DIR / "scripts" / "optimization"))
+sys.path.insert(0, str(SKILL_DIR / "scripts" / "sizing"))
+
+from analyze_timeseries import analyze_timeseries  # noqa: E402
+from forecast_input import load_forecast_request  # noqa: E402
+from generate_examples import generate_examples  # noqa: E402
+from optimization_engine import optimize_household_energy  # noqa: E402
+from system_sizing import calculate_system_size  # noqa: E402
+
+
+class ExampleGenerationTests(unittest.TestCase):
+    def test_generates_all_examples_deterministically(self):
+        expected = [
+            "appliance.json",
+            "forecast.json",
+            "optimization.json",
+            "sizing.json",
+            "timeseries.json",
+        ]
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            first_paths = generate_examples(first)
+            generate_examples(second)
+            self.assertEqual([path.name for path in first_paths], expected)
+            for name in expected:
+                self.assertEqual(
+                    (Path(first) / name).read_bytes(),
+                    (Path(second) / name).read_bytes(),
+                )
+
+    def test_existing_workflow_examples_satisfy_runtime_contracts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generate_examples(directory)
+            root = Path(directory)
+            timeseries = json.loads((root / "timeseries.json").read_text())
+            analysis = analyze_timeseries(timeseries)
+            forecast = load_forecast_request(root / "forecast.json")
+
+        self.assertEqual(analysis["period"]["sample_count"], 24)
+        self.assertEqual(len(forecast.history), 168)
+        self.assertEqual(len(forecast.future), 24)
+        self.assertEqual(
+            forecast.future[0].timestamp - forecast.history[-1].timestamp,
+            timedelta(hours=1),
+        )
+
+    def test_optimization_and_sizing_examples_satisfy_runtime_contracts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generate_examples(directory)
+            root = Path(directory)
+            optimization = json.loads((root / "optimization.json").read_text())
+            sizing = json.loads((root / "sizing.json").read_text())
+            optimization_result = optimize_household_energy(optimization)
+            sizing_result = calculate_system_size(sizing)
+
+        self.assertEqual(optimization_result["status"], "ok")
+        self.assertEqual(optimization_result["horizon_hours"], 24)
+        self.assertEqual(len(optimization_result["hourly"]), 24)
+        self.assertEqual(sizing_result["status"], "ok")
+        self.assertEqual(
+            sizing_result["estimate_type"], "preliminary_system_sizing"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,70 @@
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+
+
+class SkillStructureTests(unittest.TestCase):
+    def test_contains_standard_skill_files(self):
+        required = [
+            "SKILL.md",
+            "agents/openai.yaml",
+            "assets/appliance-profiles.seed.json",
+            "assets/appliance-profiles.sqlite",
+            "references/electrical-concepts.md",
+            "references/appliance-taxonomy.md",
+            "references/database-schema.md",
+            "references/data-sources.md",
+            "references/safety-boundaries.md",
+            "references/forecasting.md",
+            "scripts/forecasting/pv_predict.py",
+            "scripts/forecasting/load_predict.py",
+            "scripts/forecasting/forecast.py",
+            "scripts/forecasting/pv_runtime.py",
+            "scripts/forecasting/load_runtime.py",
+            "scripts/forecasting/load_model.py",
+            "scripts/forecasting/requirements.txt",
+            "scripts/forecasting/requirements-training.txt",
+            "assets/models/PV_model.zip",
+            "assets/models/load_model.zip",
+        ]
+        missing = [relative for relative in required if not (SKILL_DIR / relative).is_file()]
+        self.assertEqual(missing, [])
+
+    def test_skill_frontmatter_uses_standard_name(self):
+        content = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("---\nname: hems-manager\n"))
+        self.assertIn("description:", content.split("---", 2)[1])
+
+    def test_seed_and_database_cover_common_household_categories(self):
+        seed = json.loads(
+            (SKILL_DIR / "assets" / "appliance-profiles.seed.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertGreaterEqual(len(seed["appliances"]), 25)
+        connection = sqlite3.connect(SKILL_DIR / "assets" / "appliance-profiles.sqlite")
+        try:
+            appliance_count = connection.execute(
+                "SELECT COUNT(*) FROM appliance_types"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(appliance_count, len(seed["appliances"]))
+
+    def test_forecasting_reference_documents_runtime_and_training_limits(self):
+        content = (SKILL_DIR / "references" / "forecasting.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("feature_engineering.py", content)
+        self.assertIn("user_profile.py", content)
+        self.assertIn("运行时推理已自包含", content)
+        self.assertIn("168", content)
+        self.assertIn("24", content)
+
+
+if __name__ == "__main__":
+    unittest.main()

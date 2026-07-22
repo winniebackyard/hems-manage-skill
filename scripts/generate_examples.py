@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Generate deterministic example JSON inputs for HEMS workflows."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+
+START = datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=8)))
+
+
+def appliance_example() -> dict[str, Any]:
+    return {
+        "appliance": "refrigerator",
+        "frequency_hz": 50,
+        "mode": "compressor_running",
+        "region": "global",
+        "voltage_v": 230,
+    }
+
+
+def timeseries_example() -> dict[str, Any]:
+    points = []
+    for hour in range(24):
+        daylight = max(0, 1 - abs(hour - 12) / 6)
+        pv_w = round(3600 * daylight)
+        load_w = 450 + (900 if hour in {7, 18, 19} else 0)
+        local_surplus = pv_w - load_w
+        points.append(
+            {
+                "grid_export_w": max(0, local_surplus),
+                "grid_import_w": max(0, -local_surplus),
+                "load_w": load_w,
+                "pv_w": pv_w,
+                "timestamp": (START + timedelta(hours=hour)).isoformat(),
+            }
+        )
+    return {"points": points, "tariff_per_kwh": 0.6}
+
+
+def _weather(hour: int) -> dict[str, float]:
+    daylight = max(0.0, 1 - abs(hour - 12) / 6)
+    return {
+        "humidity": round(72 - daylight * 22, 1),
+        "srad": round(900 * daylight, 1),
+        "tmax": round(24 + daylight * 6, 1),
+        "tmin": round(17 + daylight * 3, 1),
+    }
+
+
+def forecast_example() -> dict[str, Any]:
+    history = []
+    for offset in range(168):
+        timestamp = START + timedelta(hours=offset)
+        weather = _weather(timestamp.hour)
+        history.append(
+            {
+                "load": round(0.55 + (0.8 if timestamp.hour in {7, 18, 19} else 0), 2),
+                "pv": round(weather["srad"] * 4.0, 1),
+                "timestamp": timestamp.isoformat(),
+                **weather,
+            }
+        )
+    future = []
+    for offset in range(168, 192):
+        timestamp = START + timedelta(hours=offset)
+        future.append({"timestamp": timestamp.isoformat(), **_weather(timestamp.hour)})
+    return {
+        "future": future,
+        "history": history,
+        "series_id": "home-001",
+    }
+
+
+def optimization_example() -> dict[str, Any]:
+    """Return a request accepted by optimization/optimize.py."""
+    load = [0.55 + (0.8 if hour in {7, 18, 19} else 0) for hour in range(24)]
+    pv = [round(3.6 * max(0, 1 - abs(hour - 12) / 6), 2) for hour in range(24)]
+    import_prices = [0.9 if 17 <= hour < 21 else 0.5 for hour in range(24)]
+    return {
+        "battery": {
+            "capacity_kwh": 5.0,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "initial_soc_kwh": 1.0,
+            "max_charge_kw": 2.0,
+            "max_discharge_kw": 2.0,
+            "max_soc_kwh": 5.0,
+            "min_soc_kwh": 0.5,
+            "target_final_soc_kwh": 1.0,
+        },
+        "constraints": {
+            "allow_grid_charging": False,
+            "max_grid_import_kw": 3.0,
+        },
+        "export_price_per_kwh": [0.2] * 24,
+        "import_price_per_kwh": import_prices,
+        "load_kwh": load,
+        "pv_kwh": pv,
+        "shiftable_loads": [
+            {
+                "baseline_start": 18,
+                "duration_hours": 1,
+                "earliest_start": 10,
+                "id": "dishwasher",
+                "latest_end": 16,
+                "power_kw": 0.8,
+            }
+        ],
+    }
+
+
+def sizing_example() -> dict[str, Any]:
+    """Return a request accepted by sizing/system_sizing.py."""
+    return {
+        "battery_backup_hours": 4.0,
+        "battery_depth_of_discharge_fraction": 0.8,
+        "battery_efficiency_fraction": 0.9,
+        "daily_energy_kwh": 30.0,
+        "peak_load_kw": 6.0,
+        "peak_sun_hours": 5.0,
+        "system_loss_fraction": 0.2,
+        "target_pv_coverage_fraction": 1.0,
+    }
+
+
+GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
+    "appliance": appliance_example,
+    "forecast": forecast_example,
+    "optimization": optimization_example,
+    "sizing": sizing_example,
+    "timeseries": timeseries_example,
+}
+
+
+def generate_examples(output_dir: str | Path) -> list[Path]:
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, factory in sorted(GENERATORS.items()):
+        path = destination / f"{name}.json"
+        path.write_text(
+            json.dumps(factory(), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        written.append(path)
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=Path("examples"))
+    args = parser.parse_args(argv)
+    paths = generate_examples(args.output_dir)
+    print(json.dumps({"status": "ok", "files": [str(path) for path in paths]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

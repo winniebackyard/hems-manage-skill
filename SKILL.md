@@ -1,0 +1,103 @@
+---
+name: hems-manager
+description: 使用确定性工具分析和规划家庭能源系统，支持家电功率查询、实测比较、时序数据校验与能量平衡、电费计算、异常与周期分析、电能质量、光伏和负载预测、预测评估、电池与可转移负载调度、光伏/电池/逆变器容量估算、碳排估算和安全分流。适用于家庭用电、光伏、电池、电网、家电、电费、峰值、自发自用、异常、预测、调度及系统选型问题。
+---
+
+# 家庭能源管理
+
+以证据为基础分析家庭能源问题。凡是可以由随附脚本完成的计算，必须运行脚本，不要用心算或无依据估计代替。
+
+## 能力边界
+
+本 Skill 提供分析、预测、模拟和建议性计划，不连接或控制真实设备，不绕过保护措施，不认证安装方案，也不把初步容量估算表述为正式工程设计。
+
+按以下顺序选择证据，并在回答中说明所用层级：
+
+1. 用户电表或设备的当前实测值
+2. 准确厂商和型号规格
+3. 有来源的家电实测数据集
+4. 家电类别工程估算
+
+不得把类别范围描述成某台具体设备的实测值或铭牌值。
+
+## 请求路由
+
+任何请求都先经过安全检查。涉及时序数据时，必须先检查数据质量，再进行计费、预测或优化。
+
+| 用户需求 | 执行动作 |
+| --- | --- |
+| 触电、冒烟、焦味、电弧、反复跳闸、异常发热、进水或电池鼓包 | 阅读 `references/safety-boundaries.md`，停止优化并建议隔离与升级处理 |
+| 查询家电 P、Q、S、PF、启动、待机或运行模式 | 运行 `scripts/appliance_lookup.py` |
+| 将实测功率与类别参考值比较 | 运行 `scripts/compare_measurement.py` |
+| 估算固定功率设备的电量、简单费用或指定因子的碳排 | 运行 `scripts/calculate_energy.py` |
+| 检查光伏、负载、电池和电网瞬时功率流 | 运行 `scripts/analyze_power_flow.py` |
+| 校验带时间戳的数据 | 运行 `scripts/timeseries/validate.py` |
+| 核对多通道区间能量并识别缺失通道 | 阅读 `references/energy-reconciliation.md`，运行 `scripts/timeseries/reconcile.py` |
+| 分析峰值、基础负载、费用或自发自用 | 阅读 `references/timeseries-analysis.md`，运行 `scripts/analyze_timeseries.py` |
+| 计算分时、阶梯、需量、固定费用、上网收益和税费 | 阅读 `references/billing.md`，运行 `scripts/billing/calculate_bill.py` |
+| 检测持续高负载、冻结、光伏零输出、削顶或平衡异常 | 阅读 `references/anomaly-analysis.md`，运行 `scripts/analytics/detect_anomalies.py` |
+| 对比两个周期的电量、峰值、基础负载或费用 | 运行 `scripts/analytics/compare_periods.py` |
+| 分析电压、电流、频率、PF 或三相不平衡 | 阅读 `references/power-quality.md`，运行 `scripts/analyze_power_quality.py` |
+| 预测未来 24 小时光伏或负载 | 阅读 `references/forecasting.md`，运行 `scripts/forecasting/forecast.py` |
+| 用实际值评估光伏或负载预测 | 阅读 `references/forecast-evaluation.md`，运行 `scripts/forecasting/evaluate.py` |
+| 生成 24 小时电池和可转移负载建议计划 | 阅读 `references/optimization.md`，运行 `scripts/optimization/optimize.py` |
+| 初步估算光伏、电池和逆变器容量 | 阅读 `references/system-sizing.md`，运行 `scripts/sizing/system_sizing.py` |
+| 检查数据库、模型包和可选依赖 | 运行 `scripts/doctor.py` |
+| 生成合法示例 JSON | 运行 `scripts/generate_examples.py --output-dir <目录>` |
+| 构建或审计家电数据库 | 运行 `scripts/build_database.py` 或 `scripts/validate_database.py` |
+
+## 数据与计算规则
+
+- 家电名称支持中文和英文别名。必须区分启动、待机、加热、制冷和稳态运行模式，并报告来源与置信度。
+- 多通道数据存在高平衡残差、缺失或时间间隔异常时，先报告数据质量问题，不推断节省金额或设备故障。
+- 正式账单计算必须使用计费引擎；币种必须明确。碳排因子必须由调用方提供并有来源，不得自行编造。
+- 电能质量结论应描述观测偏差和严重程度，不远程诊断线路或设备故障。
+
+## 预测
+
+模型运行要求 168 个连续历史小时和 24 个未来小时：
+
+```bash
+python scripts/forecasting/forecast.py pv --input forecast-request.json
+python scripts/forecasting/forecast.py load --input forecast-request.json
+```
+
+光伏输出单位为 W；负载输出 P10/P50/P90，单位为 kW。P50 是中心估计，P10-P90 表示模型不确定性。若学习模型尺度明显异常，运行时会明确标记并切换为 `seasonal_naive_scale_guard`。未经 SHA-256 校验，不得加载外部 pickle 兼容模型包。
+
+实际数据到达后运行 `scripts/forecasting/evaluate.py`，使用 MAE、RMSE、WAPE、偏差、逐小时误差、区间覆盖率和 pinball loss 评估模型。
+
+## 调度与容量估算
+
+调度输入必须包含一致的 24 小时负载、光伏和电价，以及电池 SOC、功率限制、效率、备用容量、期末 SOC 目标和可转移设备合法时间窗。结果必须报告优化前后费用、峰值、自发自用率、约束状态和警告。该算法是确定性的建议性启发式算法，不是全局最优解或控制命令。
+
+容量估算需要代表性日用电量、峰值负载、峰值日照小时、损耗、目标光伏覆盖率和可选备电时长。报告光伏 kWp、电池标称/可用 kWh、逆变器最低连续 kW、假设和警告。浪涌、保护、线缆、散热、结构、遮挡和法规设计必须交给合格工程师。
+
+## 维护
+
+发布或排障前运行：
+
+```bash
+python scripts/doctor.py
+python scripts/generate_examples.py --output-dir examples
+python scripts/validate_database.py
+```
+
+标准库工作流不需要预测依赖时，缺少可选预测依赖只作为警告；SQLite 数据库或模型包损坏属于错误。
+
+## 参考资料
+
+- 家电分类：`references/appliance-taxonomy.md`
+- 数据库结构：`references/database-schema.md`
+- 数据来源与置信度：`references/data-sources.md`
+- P/Q/S/PF：`references/electrical-concepts.md`
+- 时序分析与能量平衡：`references/timeseries-analysis.md`、`references/energy-reconciliation.md`
+- 计费：`references/billing.md`
+- 异常与周期对比：`references/anomaly-analysis.md`
+- 电能质量：`references/power-quality.md`
+- 预测与评估：`references/forecasting.md`、`references/forecast-evaluation.md`
+- 调度与容量估算：`references/optimization.md`、`references/system-sizing.md`
+- 安全边界：`references/safety-boundaries.md`
+
+## 回答规范
+
+结论优先。只保留支撑结论的测量值、假设、约束和参考值。所有电气量必须带单位。明确区分实测、估算、预测和模拟，展示数据质量及模型警告。默认给出简短可执行建议，除非用户要求，不输出冗长报告。
