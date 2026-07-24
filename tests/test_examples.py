@@ -8,11 +8,13 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
+sys.path.insert(0, str(SKILL_DIR / "scripts" / "billing"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "forecasting"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "optimization"))
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "sizing"))
 
 from analyze_timeseries import analyze_timeseries  # noqa: E402
+from audit_bill_summary import audit_bill_summary  # noqa: E402
 from forecast_input import load_forecast_request  # noqa: E402
 from generate_examples import generate_examples  # noqa: E402
 from optimization_engine import optimize_household_energy  # noqa: E402
@@ -23,6 +25,7 @@ class ExampleGenerationTests(unittest.TestCase):
     def test_generates_all_examples_deterministically(self):
         expected = [
             "appliance.json",
+            "bill-summary.json",
             "forecast.json",
             "optimization.json",
             "sizing.json",
@@ -43,10 +46,14 @@ class ExampleGenerationTests(unittest.TestCase):
             generate_examples(directory)
             root = Path(directory)
             timeseries = json.loads((root / "timeseries.json").read_text())
+            bill_summary = json.loads((root / "bill-summary.json").read_text())
             analysis = analyze_timeseries(timeseries)
+            bill_audit = audit_bill_summary(bill_summary)
             forecast = load_forecast_request(root / "forecast.json")
 
         self.assertEqual(analysis["period"]["sample_count"], 24)
+        self.assertEqual(bill_audit["audit_status"], "matched")
+        self.assertEqual(bill_audit["recalculated"]["total"], 271)
         self.assertEqual(len(forecast.history), 168)
         self.assertEqual(len(forecast.future), 24)
         self.assertEqual(

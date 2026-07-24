@@ -18,6 +18,7 @@ class SkillStructureTests(unittest.TestCase):
             "references/appliance-taxonomy.md",
             "references/database-schema.md",
             "references/data-sources.md",
+            "references/bill-extraction.md",
             "references/safety-boundaries.md",
             "references/forecasting.md",
             "scripts/forecasting/pv_predict.py",
@@ -28,6 +29,7 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/forecasting/load_model.py",
             "scripts/forecasting/requirements.txt",
             "scripts/forecasting/requirements-training.txt",
+            "scripts/billing/audit_bill_summary.py",
             "assets/models/PV_model.zip",
             "assets/models/load_model.zip",
         ]

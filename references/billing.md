@@ -1,13 +1,19 @@
-# 家庭电费计算
+# 家庭电费计算与账单核验
 
-`scripts/billing/calculate_bill.py` 使用 Python 标准库确定性计算分项电费，不会联网获取电价。
+根据输入粒度选择工具，不得为了适配脚本伪造数据：
 
 ```bash
+# 真实逐时或区间电量
 python scripts/billing/calculate_bill.py --input bill.json
 python scripts/billing/calculate_bill.py --input - --output result.json
+
+# 普通账单上的峰平谷汇总、电表读数和费用项目
+python scripts/billing/audit_bill_summary.py --input bill-summary.json
 ```
 
-## 输入契约
+图片、扫描 PDF 或截图先按 `bill-extraction.md` 由宿主 VLM/OCR 提取并确认，再运行汇总核验脚本。两个脚本均只使用 Python 标准库，不会联网获取电价。
+
+## 区间计费输入契约
 
 根对象必须包含 `currency`、`points` 和 `tariff`。每个 point 表示已经积分的区间购电/售电量；缺少 `import_kwh` 或 `export_kwh` 表示零。数值必须有限且非负，时间戳必须带 `Z` 或 UTC 偏移，重复时间戳会被拒绝。
 
@@ -31,3 +37,14 @@ python scripts/billing/calculate_bill.py --input - --output result.json
 阶梯电价使用 `tiers` 代替 `time_of_use`。阈值累计且严格递增，最后一档 `up_to_kwh` 必须为 `null`。两种计价方式不能同时配置。
 
 成功结果包含币种、周期、购售电量、费用和抵扣明细、小计、税、总额、覆盖率、假设及警告。缺失电价不会被默认为零，对应电量不计费并产生 `bill_total_is_partial`。校验失败输出 `status: "error"`，退出码为 2。
+
+## 汇总账单输入契约
+
+`audit_bill_summary.py` 接收账单已经给出的峰、平、谷等汇总电量和单价，以及可选的固定费、需量费、税率、声明金额与电表起止读数。它会：
+
+1. 重算各电价分区购电费与上网抵扣。
+2. 重算固定费、需量费、税费、小计和总额。
+3. 核对账单声明值、分区电量合计与电表差值。
+4. 报告缺价覆盖率和逐项差异，不把缺失单价默认为零。
+
+具体字段、图片提取规范和状态含义见 `bill-extraction.md`。
