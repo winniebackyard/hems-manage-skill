@@ -37,9 +37,13 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/planning/build_request.py",
             "scripts/planning/monitor_engine.py",
             "scripts/planning/monitor_plan.py",
+            "scripts/planning/manifest_engine.py",
+            "scripts/planning/build_action_manifest.py",
+            "scripts/planning/update_action_status.py",
             "scripts/evaluate_skill.py",
             "references/robust-planning.md",
             "references/plan-monitoring.md",
+            "references/action-manifests.md",
             "references/quality-evaluation.md",
             "assets/models/PV_model.zip",
             "assets/models/load_model.zip",
@@ -94,6 +98,8 @@ class SkillStructureTests(unittest.TestCase):
         self.assertIn("scripts/ingestion/normalize.py", content)
         self.assertIn("scripts/planning/build_request.py", content)
         self.assertIn("scripts/planning/robust_plan.py", content)
+        self.assertIn("scripts/planning/build_action_manifest.py", content)
+        self.assertIn("scripts/planning/update_action_status.py", content)
         self.assertIn("scripts/planning/monitor_plan.py", content)
         self.assertIn("scripts/evaluate_skill.py", content)
 

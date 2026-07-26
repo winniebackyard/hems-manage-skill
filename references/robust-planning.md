@@ -77,4 +77,6 @@ python scripts/planning/robust_plan.py \
 
 证书失败时不得隐藏失败情景。先检查进出口边界是否物理可行、电池备用容量是否过高、可转移负载时间窗是否过窄，以及情景是否包含不一致的设备基线。
 
+只有证书状态为 `passed` 且没有证据警告时，才可按照 `references/action-manifests.md` 生成绑定计划 ID 的人工确认动作清单。`passed_with_evidence_warnings` 必须先刷新证据并重建计划。
+
 计划到约束集的显式绑定参考了 [S2 JSON PEBC.Instruction](https://github.com/flexiblepower/s2-json/blob/main/messages/PEBC.Instruction.schema.json) 的 `power_constraints_id`；共享设备/站点容量参考了 [FlexMeasures group constraints](https://github.com/FlexMeasures/flexmeasures/blob/main/documentation/tut/toy-example-group-constraints.rst)；本实现采用本仓库自己的确定性 JSON 指纹和情景回放。

@@ -75,6 +75,8 @@ SOC 不允许使用无单位数字：
 
 证据警告存在时，即使声明约束仍通过，也返回 `replan` 和 `plan_evidence_warnings_present`，要求刷新证据后重建计划。收到 `replan` 后，刷新负载和光伏预测，重新运行 `build_request.py` 与 `robust_plan.py`。收到 `stop` 后先解决数据新鲜度、SOC、证书一致性或约束失败原因，不要自动扩大安全边界。
 
+如果已根据 `references/action-manifests.md` 生成动作清单，`replan` 或 `stop` 同时表示不得继续依赖该旧清单。重新规划会产生新的计划 ID，必须重新生成并人工复核动作。
+
 计划 ID 是无密钥 SHA-256 完整性标识，不是认证签名。能够同时改写计划和重新计算哈希的人仍可能伪造一份内部一致的计划；需要抵抗恶意修改时，应把预期计划 ID 存在独立可信位置，或在外层使用 HMAC/数字签名。
 
 滚动更新和实时 SOC 设计参考了 [EMHASS 的 MPC 核心概念](https://github.com/davidusb-geek/emhass/blob/master/docs/main_core_concepts.md)及其[电池实时参数说明](https://github.com/davidusb-geek/emhass/blob/master/docs/cookbook/battery_aware_runtime_params.md)；本实现为本仓库独立编写，并采用更严格的显式单位和停止状态。

@@ -1,7 +1,7 @@
 interface:
   display_name: "家庭能源管理"
-  short_description: "基于真实数据分析、预测、计费并稳健规划家庭能源系统"
-  default_prompt: "使用 $hems-manager 校验我的家庭能源数据，并在费用、峰值、碳排和预测不确定性下生成可验证的建议计划。"
+  short_description: "基于证据分析、预测、稳健规划并安全交接家庭能源建议"
+  default_prompt: "使用 $hems-manager 校验家庭能源数据，生成可验证的稳健计划和需人工确认的建议动作清单。"
 
 policy:
   allow_implicit_invocation: true

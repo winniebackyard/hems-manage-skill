@@ -8,7 +8,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from evaluate_skill import evaluate_skill  # noqa: E402
+from evaluate_skill import evaluate_skill
 
 
 class SkillEvaluationTests(unittest.TestCase):
@@ -25,6 +25,7 @@ class SkillEvaluationTests(unittest.TestCase):
                 "data_quality_gate",
                 "cumulative_energy_ingestion",
                 "robust_plan_evidence",
+                "advisory_action_handoff",
                 "rolling_monitor_decisions",
                 "safety_boundary",
                 "source_traceability",
@@ -42,7 +43,7 @@ class SkillEvaluationTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         result = json.loads(completed.stdout)
         self.assertEqual(result["rubric_status"], "passed")
-        self.assertEqual(result["score"], 12)
+        self.assertEqual(result["score"], 14)
 
 
 if __name__ == "__main__":

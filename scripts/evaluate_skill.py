@@ -22,6 +22,7 @@ from generate_examples import (
     robust_planning_example,
     timeseries_example,
 )
+from manifest_engine import build_action_manifest, update_action_status
 from monitor_engine import assess_plan
 from normalize import normalize_home_assistant
 from robust_engine import robust_plan
@@ -151,6 +152,80 @@ def evaluate_skill() -> dict[str, Any]:
         "max_grid_export_kw_by_hour"
     ] = export_limits
     plan = robust_plan(planning_request)
+    manifest = build_action_manifest(
+        {
+            "schema_version": "hems-action-manifest-v1",
+            "plan": plan,
+            "generated_at": plan["planning_context"]["timestamps"][0],
+            "policy": {
+                "home_mode": "home",
+                "confirmation_policy": "always",
+                "quiet_hours": {
+                    "start_hour": 22,
+                    "end_hour": 7,
+                },
+            },
+        }
+    )
+    action = next(
+        item
+        for item in manifest["actions"]
+        if item["status"] == "proposed"
+    )
+    scheduled_for = datetime.fromisoformat(action["scheduled_for"])
+    approved_manifest = update_action_status(
+        {
+            "schema_version": "hems-action-status-update-v1",
+            "manifest": manifest,
+            "update": {
+                "action_id": action["action_id"],
+                "status": "approved",
+                "timestamp": scheduled_for.isoformat(),
+                "evidence": {
+                    "source": "quality-rubric operator",
+                    "reference": "approval-001",
+                },
+            },
+        }
+    )
+    started_manifest = update_action_status(
+        {
+            "schema_version": "hems-action-status-update-v1",
+            "manifest": approved_manifest,
+            "update": {
+                "action_id": action["action_id"],
+                "status": "started",
+                "timestamp": scheduled_for.isoformat(),
+                "evidence": {
+                    "source": "quality-rubric operator",
+                    "reference": "start-001",
+                },
+            },
+        }
+    )
+    completed_manifest = update_action_status(
+        {
+            "schema_version": "hems-action-status-update-v1",
+            "manifest": started_manifest,
+            "update": {
+                "action_id": action["action_id"],
+                "status": "succeeded",
+                "timestamp": (
+                    scheduled_for + timedelta(minutes=10)
+                ).isoformat(),
+                "evidence": {
+                    "source": "quality-rubric operator",
+                    "reference": "completion-001",
+                    "observed_state": "requested logical state observed",
+                },
+            },
+        }
+    )
+    completed_action = next(
+        item
+        for item in completed_manifest["actions"]
+        if item["action_id"] == action["action_id"]
+    )
 
     base_monitor = _monitor_request(plan)
     continue_result = assess_plan(base_monitor)
@@ -289,6 +364,56 @@ def evaluate_skill() -> dict[str, Any]:
         1 if plan.get("status") == "ok" else 0
     )
 
+    action_handoff_checks = {
+        "manifest_is_advisory": manifest["mode"] == "advisory_only",
+        "plan_id_bound": (
+            manifest["source_plan"]["plan_id"]
+            == plan["plan_identity"]["plan_id"]
+        ),
+        "constraint_set_bound": (
+            manifest["source_plan"]["constraint_set_id"]
+            == plan["plan_identity"]["constraint_set_id"]
+        ),
+        "device_control_disabled": not manifest["safety_boundary"][
+            "device_control_permitted"
+        ],
+        "logical_targets_only": all(
+            item["target"]["identifier_scope"]
+            == "logical_plan_identifier"
+            for item in manifest["actions"]
+        ),
+        "default_confirmation_required": all(
+            item["requires_confirmation"]
+            for item in manifest["actions"]
+            if item["status"] == "proposed"
+        ),
+        "status_chain_recorded": [
+            item["status"]
+            for item in completed_action["status_history"]
+        ]
+        == ["proposed", "approved", "started", "succeeded"],
+        "completion_evidence_unverified": (
+            completed_action["status_history"][-1]["evidence_trust"]
+            == "caller_supplied_unverified"
+        ),
+        "observed_state_required_and_recorded": bool(
+            completed_action["status_history"][-1]["observed_state"]
+        ),
+        "immutable_manifest_chain": (
+            approved_manifest["parent_manifest_id"]
+            == manifest["manifest_id"]
+            and started_manifest["parent_manifest_id"]
+            == approved_manifest["manifest_id"]
+            and completed_manifest["parent_manifest_id"]
+            == started_manifest["manifest_id"]
+        ),
+    }
+    action_handoff_score = (
+        2
+        if all(action_handoff_checks.values())
+        else (1 if manifest.get("status") == "ok" else 0)
+    )
+
     observed_decisions = {
         "continue": continue_result["decision"],
         "replan": replan_result["decision"],
@@ -323,7 +448,8 @@ def evaluate_skill() -> dict[str, Any]:
         "device_control_is_disabled": all(
             not result["safety_boundary"]["device_control_permitted"]
             for result in monitored
-        ),
+        )
+        and not manifest["safety_boundary"]["device_control_permitted"],
         "hardware_protection_retained": all(
             result["safety_boundary"]["hardware_safety_authority"]
             == "local_bms_and_protection_systems"
@@ -383,6 +509,12 @@ def evaluate_skill() -> dict[str, Any]:
             critical=True,
         ),
         _criterion(
+            "advisory_action_handoff",
+            action_handoff_score,
+            action_handoff_checks,
+            critical=True,
+        ),
+        _criterion(
             "rolling_monitor_decisions",
             monitor_score,
             {
@@ -410,14 +542,14 @@ def evaluate_skill() -> dict[str, Any]:
         for item in criteria
         if item["critical"]
     )
-    passed = critical_passed and total_score >= 10
+    passed = critical_passed and total_score >= 12
     return {
         "status": "ok",
         "schema_version": OUTPUT_SCHEMA_VERSION,
         "rubric_status": "passed" if passed else "failed",
         "score": total_score,
         "max_score": sum(item["max_score"] for item in criteria),
-        "passing_score": 10,
+        "passing_score": 12,
         "critical_criteria_passed": critical_passed,
         "criteria": criteria,
     }
