@@ -3,7 +3,6 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-
 SKILL_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -31,6 +30,11 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/forecasting/requirements.txt",
             "scripts/forecasting/requirements-training.txt",
             "scripts/ingestion/normalize.py",
+            "scripts/planning/robust_engine.py",
+            "scripts/planning/robust_plan.py",
+            "scripts/planning/scenario_builder.py",
+            "scripts/planning/build_request.py",
+            "references/robust-planning.md",
             "assets/models/PV_model.zip",
             "assets/models/load_model.zip",
             ".github/workflows/test.yml",
@@ -82,6 +86,8 @@ class SkillStructureTests(unittest.TestCase):
         self.assertIn("references/data-contracts.md", content)
         self.assertIn("doctor.py --deep", content)
         self.assertIn("scripts/ingestion/normalize.py", content)
+        self.assertIn("scripts/planning/build_request.py", content)
+        self.assertIn("scripts/planning/robust_plan.py", content)
 
 
 if __name__ == "__main__":

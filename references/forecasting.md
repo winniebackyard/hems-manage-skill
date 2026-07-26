@@ -27,6 +27,8 @@ python scripts/forecasting/forecast.py pv --input request.json --output pv-resul
 python scripts/forecasting/forecast.py load --input request.json --output load-result.json
 ```
 
+需要把负载分位数和光伏点预测用于多情景调度时，不要手工换算单位或拼接时间轴。按 `references/robust-planning.md` 运行 `scripts/planning/build_request.py`，再运行 `scripts/planning/robust_plan.py`。
+
 成功结果包含结构版本、模型包 SHA-256、单位、警告和 24 个预测点。光伏夜间辐照为零时输出强制为零，并应用训练时的斜率与锚点配置。负载输出 P10/P50/P90；若学习模型 P50 与近期历史尺度明显不符，会明确切换为 `seasonal_naive_scale_guard`，使用过去七天同小时经验分位数。
 
 ## 训练边界

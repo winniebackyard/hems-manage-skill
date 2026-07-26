@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 
 START = datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=8)))
 
@@ -154,6 +154,103 @@ def optimization_example() -> dict[str, Any]:
     }
 
 
+def robust_planning_example() -> dict[str, Any]:
+    """Return a multi-scenario request accepted by planning/robust_plan.py."""
+    base_load = [
+        0.55 + (0.8 if hour in {7, 18, 19} else 0)
+        for hour in range(24)
+    ]
+    base_pv = [
+        round(3.6 * max(0, 1 - abs(hour - 12) / 6), 2)
+        for hour in range(24)
+    ]
+    import_prices = [0.9 if 17 <= hour < 21 else 0.5 for hour in range(24)]
+    scenarios = []
+    for identifier, probability, load_scale, pv_scale in (
+        ("sunny_low_load", 0.25, 0.9, 1.15),
+        ("expected", 0.50, 1.0, 1.0),
+        ("cloudy_high_load", 0.25, 1.1, 0.65),
+    ):
+        scenarios.append(
+            {
+                "id": identifier,
+                "probability": probability,
+                "provenance": {
+                    "source": "generated competition demonstration",
+                    "method": "scaled representative-day load and PV forecast",
+                },
+                "load_kwh": [
+                    round(value * load_scale, 4) for value in base_load
+                ],
+                "pv_kwh": [
+                    round(value * pv_scale, 4) for value in base_pv
+                ],
+            }
+        )
+    return {
+        "schema_version": "hems-robust-planning-v1",
+        "planning_context": {
+            "start": "2026-01-08T00:00:00+08:00",
+            "timezone": "Asia/Shanghai",
+            "currency": "CNY",
+            "interval_minutes": 60,
+        },
+        "scenarios": scenarios,
+        "import_price_per_kwh": import_prices,
+        "export_price_per_kwh": [0.2] * 24,
+        "carbon": {
+            "grid_intensity_kg_per_kwh": [0.58] * 24,
+            "source": "competition-demo-user-supplied-factor",
+        },
+        "battery": {
+            "capacity_kwh": 5.0,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "initial_soc_kwh": 1.0,
+            "max_charge_kw": 2.0,
+            "max_discharge_kw": 2.0,
+            "max_soc_kwh": 5.0,
+            "min_soc_kwh": 0.5,
+            "target_final_soc_kwh": 1.0,
+        },
+        "constraints": {
+            "allow_grid_charging": False,
+            "max_grid_import_kw": 3.0,
+        },
+        "shiftable_loads": [
+            {
+                "baseline_start": 18,
+                "duration_hours": 1,
+                "earliest_start": 10,
+                "id": "dishwasher",
+                "latest_end": 16,
+                "power_kw": 0.7,
+            }
+        ],
+    }
+
+
+def robust_planning_config_example() -> dict[str, Any]:
+    """Return configuration for planning/build_request.py."""
+    request = robust_planning_example()
+    return {
+        "schema_version": "hems-robust-planning-config-v1",
+        "planning_context": request["planning_context"],
+        "scenario_probabilities": {
+            "optimistic": 0.25,
+            "expected": 0.50,
+            "stress": 0.25,
+        },
+        "pv_relative_uncertainty": 0.25,
+        "import_price_per_kwh": request["import_price_per_kwh"],
+        "export_price_per_kwh": request["export_price_per_kwh"],
+        "carbon": request["carbon"],
+        "battery": request["battery"],
+        "shiftable_loads": request["shiftable_loads"],
+        "constraints": request["constraints"],
+    }
+
+
 def sizing_example() -> dict[str, Any]:
     """Return a request accepted by sizing/system_sizing.py."""
     return {
@@ -174,6 +271,8 @@ GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "forecast": forecast_example,
     "ingestion-mapping": ingestion_mapping_example,
     "optimization": optimization_example,
+    "robust-planning-config": robust_planning_config_example,
+    "robust-planning": robust_planning_example,
     "sizing": sizing_example,
     "timeseries": timeseries_example,
 }
