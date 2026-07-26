@@ -19,6 +19,7 @@ class SkillStructureTests(unittest.TestCase):
             "references/data-sources.md",
             "references/data-contracts.md",
             "references/ingestion.md",
+            "references/bill-extraction.md",
             "references/safety-boundaries.md",
             "references/forecasting.md",
             "scripts/forecasting/pv_predict.py",
@@ -29,6 +30,7 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/forecasting/load_model.py",
             "scripts/forecasting/requirements.txt",
             "scripts/forecasting/requirements-training.txt",
+            "scripts/billing/audit_bill_summary.py",
             "scripts/ingestion/normalize.py",
             "scripts/planning/robust_engine.py",
             "scripts/planning/plan_identity.py",
@@ -51,7 +53,9 @@ class SkillStructureTests(unittest.TestCase):
             "requirements.txt",
             "requirements-dev.txt",
         ]
-        missing = [relative for relative in required if not (SKILL_DIR / relative).is_file()]
+        missing = [
+            relative for relative in required if not (SKILL_DIR / relative).is_file()
+        ]
         self.assertEqual(missing, [])
 
     def test_skill_frontmatter_uses_standard_name(self):

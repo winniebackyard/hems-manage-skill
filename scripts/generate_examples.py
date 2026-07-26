@@ -55,6 +55,40 @@ def timeseries_example() -> dict[str, Any]:
     }
 
 
+def bill_summary_example() -> dict[str, Any]:
+    return {
+        "billing_period": {"end": "2026-06-30", "start": "2026-06-01"},
+        "currency": "CNY",
+        "declared": {
+            "export_credit": 4,
+            "export_kwh": 20,
+            "import_charge": 200,
+            "import_kwh": 300,
+            "subtotal": 246,
+            "tax": 25,
+            "total": 271,
+        },
+        "demand_charge": {
+            "demand_kw": 5,
+            "name": "最大需量费",
+            "rate_per_kw": 8,
+        },
+        "energy_bands": [
+            {"import_kwh": 100, "import_rate_per_kwh": 1.0, "name": "峰"},
+            {
+                "export_kwh": 20,
+                "export_rate_per_kwh": 0.2,
+                "import_kwh": 200,
+                "import_rate_per_kwh": 0.5,
+                "name": "谷",
+            },
+        ],
+        "fixed_charges": [{"amount": 10, "name": "基本电费"}],
+        "meter": {"end_kwh": 1300, "start_kwh": 1000},
+        "tax_rate": 0.1,
+    }
+
+
 def _weather(hour: int) -> dict[str, float]:
     daylight = max(0.0, 1 - abs(hour - 12) / 6)
     return {
@@ -268,6 +302,7 @@ def sizing_example() -> dict[str, Any]:
 
 GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "appliance": appliance_example,
+    "bill-summary": bill_summary_example,
     "forecast": forecast_example,
     "ingestion-mapping": ingestion_mapping_example,
     "optimization": optimization_example,

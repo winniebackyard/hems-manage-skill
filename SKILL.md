@@ -35,7 +35,8 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 校验带时间戳的数据 | 阅读 `references/data-contracts.md`，运行 `scripts/timeseries/validate.py`，检查 `workflow_readiness` |
 | 核对多通道区间能量并识别缺失通道 | 阅读 `references/energy-reconciliation.md`，运行 `scripts/timeseries/reconcile.py` |
 | 分析峰值、基础负载、费用或自发自用 | 阅读 `references/timeseries-analysis.md`，运行 `scripts/analyze_timeseries.py` |
-| 计算分时、阶梯、需量、固定费用、上网收益和税费 | 阅读 `references/billing.md`，运行 `scripts/billing/calculate_bill.py` |
+| 根据真实逐时或区间电量计算分时、阶梯、需量、固定费用、上网收益和税费 | 阅读 `references/billing.md`，运行 `scripts/billing/calculate_bill.py` |
+| 核验电费账单图片、PDF、截图或峰平谷汇总 | 阅读 `references/bill-extraction.md` 和 `references/billing.md`，由宿主提取字段后运行 `scripts/billing/audit_bill_summary.py` |
 | 检测持续高负载、冻结、非破坏性尖峰候选、光伏零输出、削顶或平衡异常 | 阅读 `references/anomaly-analysis.md`，运行 `scripts/analytics/detect_anomalies.py` |
 | 对比两个周期的电量、峰值、基础负载或费用 | 运行 `scripts/analytics/compare_periods.py` |
 | 分析电压、电流、频率、PF 或三相不平衡 | 阅读 `references/power-quality.md`，运行 `scripts/analyze_power_quality.py` |
@@ -129,7 +130,7 @@ python scripts/evaluate_skill.py
 - CSV、Home Assistant 功率与累计电能导入：`references/ingestion.md`
 - P/Q/S/PF：`references/electrical-concepts.md`
 - 时序分析与能量平衡：`references/timeseries-analysis.md`、`references/energy-reconciliation.md`
-- 计费：`references/billing.md`
+- 计费与账单提取：`references/billing.md`、`references/bill-extraction.md`
 - 异常与周期对比：`references/anomaly-analysis.md`
 - 电能质量：`references/power-quality.md`
 - 预测与评估：`references/forecasting.md`、`references/forecast-evaluation.md`

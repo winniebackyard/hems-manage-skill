@@ -1,13 +1,21 @@
-# 家庭电费计算
+# 家庭电费计算与账单核验
 
-`scripts/billing/calculate_bill.py` 使用 Python 标准库确定性计算分项电费，不联网获取电价。调用方必须提供有来源且适用于账期的费率。
+根据输入粒度选择工具，不得为了适配脚本伪造数据：
+
+两个脚本均使用 Python 标准库确定性计算，不联网获取电价。调用方必须提供有来源且适用于账期的费率。
 
 ```bash
+# 真实逐时或区间电量
 python scripts/billing/calculate_bill.py --input bill.json
 python scripts/billing/calculate_bill.py --input - --output result.json
+
+# 普通账单上的峰平谷汇总、电表读数和费用项目
+python scripts/billing/audit_bill_summary.py --input bill-summary.json
 ```
 
-## 输入契约
+图片、扫描 PDF 或截图先按 `bill-extraction.md` 由宿主 VLM/OCR 提取并确认，再运行汇总核验脚本。两个脚本均只使用 Python 标准库，不会联网获取电价。
+
+## 区间计费输入契约
 
 根对象包含 `schema_version`、`currency`、`points` 和 `tariff`。当前输入版本为 `hems-billing-v1`。输入、计费项和嵌套费率中的未知字段一律拒绝，避免拼写错误被静默忽略。
 
@@ -53,4 +61,15 @@ python scripts/billing/calculate_bill.py --input - --output result.json
 
 阶梯电价使用 `tiers` 替代 `time_of_use`。阈值累计且严格递增，最后一档 `up_to_kwh` 必须为 `null`。两种计价方式不能同时配置。
 
-结果版本为 `hems-bill-v1`，包含币种、周期、购售电量、费用明细、小计、税、总额、覆盖率、假设和警告。缺少费率不会默认为零，对应电量不计费并产生 `bill_total_is_partial`。该结果是所提供规则的模拟，不自动等同于供电公司的正式账单。
+成功结果版本为 `hems-bill-v1`，包含币种、周期、购售电量、费用和抵扣明细、小计、税、总额、覆盖率、假设及警告。缺失电价不会被默认为零，对应电量不计费并产生 `bill_total_is_partial`。校验失败输出 `status: "error"`，退出码为 2。该结果是所提供规则的模拟，不自动等同于供电公司的正式账单。
+
+## 汇总账单输入契约
+
+`audit_bill_summary.py` 接收账单已经给出的峰、平、谷等汇总电量和单价，以及可选的固定费、需量费、税率、声明金额与电表起止读数。它会：
+
+1. 重算各电价分区购电费与上网抵扣。
+2. 重算固定费、需量费、税费、小计和总额。
+3. 核对账单声明值、分区电量合计与电表差值。
+4. 报告缺价覆盖率和逐项差异，不把缺失单价默认为零。
+
+具体字段、图片提取规范和状态含义见 `bill-extraction.md`。
