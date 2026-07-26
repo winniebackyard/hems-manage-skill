@@ -36,7 +36,7 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 核对多通道区间能量并识别缺失通道 | 阅读 `references/energy-reconciliation.md`，运行 `scripts/timeseries/reconcile.py` |
 | 分析峰值、基础负载、费用或自发自用 | 阅读 `references/timeseries-analysis.md`，运行 `scripts/analyze_timeseries.py` |
 | 计算分时、阶梯、需量、固定费用、上网收益和税费 | 阅读 `references/billing.md`，运行 `scripts/billing/calculate_bill.py` |
-| 检测持续高负载、冻结、光伏零输出、削顶或平衡异常 | 阅读 `references/anomaly-analysis.md`，运行 `scripts/analytics/detect_anomalies.py` |
+| 检测持续高负载、冻结、非破坏性尖峰候选、光伏零输出、削顶或平衡异常 | 阅读 `references/anomaly-analysis.md`，运行 `scripts/analytics/detect_anomalies.py` |
 | 对比两个周期的电量、峰值、基础负载或费用 | 运行 `scripts/analytics/compare_periods.py` |
 | 分析电压、电流、频率、PF 或三相不平衡 | 阅读 `references/power-quality.md`，运行 `scripts/analyze_power_quality.py` |
 | 预测未来 24 小时光伏或负载 | 阅读 `references/forecasting.md`，运行 `scripts/forecasting/forecast.py` |
@@ -92,9 +92,9 @@ python scripts/forecasting/forecast.py load --input forecast-request.json
 
 ## 调度与容量估算
 
-单情景调度输入必须包含一致的 24 小时负载、光伏和电价，以及电池 SOC、功率限制、效率、备用容量、期末 SOC 目标和可转移设备合法时间窗。结果必须报告优化前后费用、峰值、自发自用率、约束状态和警告。该算法是确定性的建议性启发式算法，不是全局最优解或控制命令。
+单情景调度输入必须包含一致的 24 小时负载、光伏和电价，以及电池 SOC、功率限制、效率、备用容量、期末 SOC 目标和可转移设备合法时间窗。站点购电和上网边界可以是全天统一值或 24 小时曲线；两者同时提供时逐时取更严格值。结果必须报告优化前后费用、双向峰值、逐时约束状态、自发自用率和警告。没有声明限发能力时，不得为了通过上网约束而虚构光伏限发。该算法是确定性的建议性启发式算法，不是全局最优解或控制命令。
 
-存在两个及以上合理预测情景时，不得只挑选最有利情景。运行稳健规划，将逐小时最高负载和最低光伏组成保守包络，生成一份条件式共用策略，再在每个声明情景中回放。报告情景概率、期望结果、最坏情况、相对逐情景预知启发式的代价，以及仅对声明情景有效的稳健性证书。碳强度必须随输入提供来源。
+存在两个及以上合理预测情景时，不得只挑选最有利情景。运行稳健规划，将逐小时最高负载和最低光伏组成保守购电包络，生成一份条件式共用策略，再在每个声明情景中逐小时回放并独立核对进出口边界。报告情景概率、期望结果、最坏情况、相对逐情景预知启发式的代价、计划与约束集指纹，以及仅对声明情景有效的稳健性证书。碳强度必须随输入提供来源；计划指纹只能发现内容错配，不能替代数字签名或身份认证。
 
 计划执行期间，每个完整小时用实测区间电量和当前电池 SOC 运行监测器。SOC 必须显式声明 `kWh`、`fraction` 或 `percent`；不得猜测百分数与小数。观测过期、SOC 缺失或计划证书失败时停止依赖计划；超出声明阈值时刷新预测并重规划。不得把 `continue` 解释为设备控制许可。
 

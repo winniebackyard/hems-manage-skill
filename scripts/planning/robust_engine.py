@@ -13,10 +13,11 @@ OPTIMIZATION_DIR = Path(__file__).resolve().parents[1] / "optimization"
 if str(OPTIMIZATION_DIR) not in sys.path:
     sys.path.insert(0, str(OPTIMIZATION_DIR))
 
-from optimization_engine import (  # noqa: E402
+from optimization_engine import (
     OptimizationInputError,
     optimize_household_energy,
 )
+from plan_identity import build_plan_identity
 
 HOURS = 24
 EPSILON = 1e-9
@@ -343,6 +344,7 @@ def _basic_metrics(
         "grid_import_kwh": round(sum(imports), 6),
         "grid_export_kwh": round(sum(exports), 6),
         "peak_grid_import_kw": round(max(imports, default=0.0), 6),
+        "peak_grid_export_kw": round(max(exports, default=0.0), 6),
         "pv_self_consumption_ratio": (
             round((pv_total - sum(exports)) / pv_total, 6)
             if pv_total > EPSILON
@@ -375,6 +377,8 @@ def _battery_values(raw: Any) -> dict[str, float] | None:
         ),
         "charge_efficiency": float(raw.get("charge_efficiency", 0.95)),
         "discharge_efficiency": float(raw.get("discharge_efficiency", 0.95)),
+        "charge_limit": float(raw["max_charge_kw"]),
+        "discharge_limit": float(raw["max_discharge_kw"]),
     }
 
 
@@ -386,7 +390,8 @@ def _replay_policy(
     carbon_intensity: list[float] | None,
     battery_raw: Any,
     allow_grid_charging: bool,
-    max_grid_import: float | None,
+    import_limits: list[float] | None,
+    export_limits: list[float] | None,
     timestamps: list[str],
 ) -> dict[str, Any]:
     load = _apply_shift_policy(
@@ -404,8 +409,11 @@ def _replay_policy(
         net = load[hour] - scenario["pv_kwh"][hour]
         charge = float(planned["battery_charge_kwh"]) if battery else 0.0
         discharge = float(planned["battery_discharge_kwh"]) if battery else 0.0
+        import_limit = None if import_limits is None else import_limits[hour]
+        export_limit = None if export_limits is None else export_limits[hour]
 
         if battery:
+            charge = min(charge, battery["charge_limit"])
             if not allow_grid_charging:
                 charge = min(charge, max(-net, 0.0))
             room_input = max(
@@ -414,14 +422,59 @@ def _replay_policy(
                 0.0,
             )
             charge = min(charge, room_input)
-            soc = float(soc) + charge * battery["charge_efficiency"]
+            projected_soc = (
+                float(soc) + charge * battery["charge_efficiency"]
+            )
 
             local_deficit = max(net + charge, 0.0)
             available_output = max(
-                float(soc) - battery["minimum_soc"], 0.0
+                projected_soc - battery["minimum_soc"], 0.0
             ) * battery["discharge_efficiency"]
-            discharge = min(discharge, local_deficit, available_output)
-            soc = float(soc) - discharge / battery["discharge_efficiency"]
+            discharge = min(
+                discharge,
+                battery["discharge_limit"],
+                local_deficit,
+                available_output,
+            )
+            projected_soc -= discharge / battery["discharge_efficiency"]
+
+            grid_balance = net + charge - discharge
+            if import_limit is not None and grid_balance > import_limit:
+                extra_discharge = min(
+                    grid_balance - import_limit,
+                    battery["discharge_limit"] - discharge,
+                    max(
+                        projected_soc - battery["minimum_soc"],
+                        0.0,
+                    )
+                    * battery["discharge_efficiency"],
+                )
+                discharge += max(extra_discharge, 0.0)
+                projected_soc -= (
+                    max(extra_discharge, 0.0)
+                    / battery["discharge_efficiency"]
+                )
+                grid_balance = net + charge - discharge
+
+            if (
+                export_limit is not None
+                and grid_balance < -export_limit
+            ):
+                extra_charge = min(
+                    -grid_balance - export_limit,
+                    battery["charge_limit"] - charge,
+                    max(
+                        battery["maximum_soc"] - projected_soc,
+                        0.0,
+                    )
+                    / battery["charge_efficiency"],
+                )
+                charge += max(extra_charge, 0.0)
+                projected_soc += (
+                    max(extra_charge, 0.0)
+                    * battery["charge_efficiency"]
+                )
+            soc = projected_soc
 
         grid_balance = net + charge - discharge
         grid_import = max(grid_balance, 0.0)
@@ -439,6 +492,27 @@ def _replay_policy(
                 "battery_soc_end_kwh": round(float(soc), 6) if battery else None,
                 "grid_import_kwh": round(grid_import, 6),
                 "grid_export_kwh": round(grid_export, 6),
+                "site_power_kw": round(grid_import - grid_export, 6),
+                "max_grid_import_kw": (
+                    None
+                    if import_limit is None
+                    else round(import_limit, 6)
+                ),
+                "max_grid_export_kw": (
+                    None
+                    if export_limit is None
+                    else round(export_limit, 6)
+                ),
+                "grid_import_limit_satisfied": (
+                    None
+                    if import_limit is None
+                    else grid_import <= import_limit + EPSILON
+                ),
+                "grid_export_limit_satisfied": (
+                    None
+                    if export_limit is None
+                    else grid_export <= export_limit + EPSILON
+                ),
             }
         )
 
@@ -455,6 +529,7 @@ def _replay_policy(
         "grid_import_kwh": round(sum(imports), 6),
         "grid_export_kwh": round(sum(exports), 6),
         "peak_grid_import_kw": round(max(imports, default=0.0), 6),
+        "peak_grid_export_kw": round(max(exports, default=0.0), 6),
         "pv_self_consumption_ratio": (
             round((pv_total - sum(exports)) / pv_total, 6)
             if pv_total > EPSILON
@@ -482,9 +557,23 @@ def _replay_policy(
     final_soc_satisfied = (
         battery is None or float(soc) + EPSILON >= battery["target_soc"]
     )
-    peak_satisfied = (
-        max_grid_import is None
-        or float(after["peak_grid_import_kw"]) <= max_grid_import + EPSILON
+    import_violations = [
+        0.0
+        if import_limits is None
+        else max(imports[hour] - import_limits[hour], 0.0)
+        for hour in range(HOURS)
+    ]
+    export_violations = [
+        0.0
+        if export_limits is None
+        else max(exports[hour] - export_limits[hour], 0.0)
+        for hour in range(HOURS)
+    ]
+    import_satisfied = not any(
+        value > EPSILON for value in import_violations
+    )
+    export_satisfied = not any(
+        value > EPSILON for value in export_violations
     )
     return {
         "id": scenario["id"],
@@ -505,7 +594,20 @@ def _replay_policy(
             and before["operational_carbon_kg"] is not None
             else None
         ),
-        "peak_limit_satisfied": peak_satisfied,
+        "peak_limit_satisfied": import_satisfied,
+        "import_limit_satisfied": import_satisfied,
+        "export_limit_satisfied": export_satisfied,
+        "grid_power_limits_satisfied": (
+            import_satisfied and export_satisfied
+        ),
+        "maximum_import_violation_kw": round(
+            max(import_violations, default=0.0),
+            6,
+        ),
+        "maximum_export_violation_kw": round(
+            max(export_violations, default=0.0),
+            6,
+        ),
         "target_final_soc_satisfied": final_soc_satisfied,
         "actual_final_soc_kwh": round(float(soc), 6) if battery else None,
         "hourly": hourly,
@@ -576,7 +678,9 @@ def robust_plan(payload: Any) -> dict[str, Any]:
     ]
     constraints = payload.get("constraints", {})
     allow_grid_charging = constraints.get("allow_grid_charging", True)
-    max_grid_import = constraints.get("max_grid_import_kw")
+    shared_constraints = shared_plan["constraints"]
+    import_limits = shared_constraints["effective_max_grid_import_kw"]
+    export_limits = shared_constraints["effective_max_grid_export_kw"]
     results = []
     for scenario in scenarios:
         result = _replay_policy(
@@ -587,7 +691,8 @@ def robust_plan(payload: Any) -> dict[str, Any]:
             carbon_intensity,
             payload.get("battery"),
             allow_grid_charging,
-            max_grid_import,
+            import_limits,
+            export_limits,
             timestamps,
         )
         scenario_request = {
@@ -612,13 +717,22 @@ def robust_plan(payload: Any) -> dict[str, Any]:
         )
         results.append(result)
 
-    peak_all = (
+    import_all = (
         None
-        if max_grid_import is None
-        else all(item["peak_limit_satisfied"] for item in results)
+        if import_limits is None
+        else all(item["import_limit_satisfied"] for item in results)
+    )
+    export_all = (
+        None
+        if export_limits is None
+        else all(item["export_limit_satisfied"] for item in results)
+    )
+    grid_power_all = (
+        (import_all is not False)
+        and (export_all is not False)
     )
     final_soc_all = all(item["target_final_soc_satisfied"] for item in results)
-    certificate_passed = (peak_all is not False) and final_soc_all
+    certificate_passed = grid_power_all and final_soc_all
     worst = max(results, key=lambda item: (item["after"]["cost"], item["id"]))
 
     warnings = list(shared_plan["warnings"])
@@ -648,7 +762,7 @@ def robust_plan(payload: Any) -> dict[str, Any]:
     expected_benchmark = _weighted(
         results, ("perfect_foresight_heuristic_cost",)
     )
-    return {
+    result = {
         "status": "ok",
         "schema_version": OUTPUT_SCHEMA_VERSION,
         "input_schema_version": schema_version,
@@ -717,13 +831,25 @@ def robust_plan(payload: Any) -> dict[str, Any]:
             "worst_case_peak_grid_import_kw": max(
                 item["after"]["peak_grid_import_kw"] for item in results
             ),
+            "worst_case_peak_grid_export_kw": max(
+                item["after"]["peak_grid_export_kw"] for item in results
+            ),
+            "maximum_import_limit_violation_kw": max(
+                item["maximum_import_violation_kw"] for item in results
+            ),
+            "maximum_export_limit_violation_kw": max(
+                item["maximum_export_violation_kw"] for item in results
+            ),
         },
         "robustness_certificate": {
             "status": certificate_status,
             "constraint_status": "passed" if certificate_passed else "failed",
             "scope": "declared_scenarios_only",
             "envelope_dominance_verified": True,
-            "peak_limit_satisfied_all": peak_all,
+            "peak_limit_satisfied_all": import_all,
+            "import_limit_satisfied_all": import_all,
+            "export_limit_satisfied_all": export_all,
+            "grid_power_limits_satisfied_all": grid_power_all,
             "target_final_soc_satisfied_all": final_soc_all,
             "evidence_warnings_present": bool(evidence_warnings),
             "evidence_warnings": evidence_warnings,
@@ -732,3 +858,9 @@ def robust_plan(payload: Any) -> dict[str, Any]:
         "carbon_source": carbon["source"] if carbon is not None else None,
         "warnings": warnings,
     }
+    result["plan_identity"] = build_plan_identity(
+        result,
+        payload,
+        shared_constraints,
+    )
+    return result

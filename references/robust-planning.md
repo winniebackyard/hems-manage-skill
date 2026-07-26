@@ -55,9 +55,10 @@ python scripts/planning/robust_plan.py \
 - 可转移负载使用同一建议启动时间。
 - 禁止电网充电时，电池充电量不超过当时实际光伏富余。
 - 电池放电量不超过当时实际本地缺口、计划上限和 SOC 可用量。
-- 所有动作继续受电池上下限、效率、期末 SOC 和电网峰值约束。
+- 所有动作继续受电池上下限、效率、期末 SOC 和逐时电网进出口边界约束。
+- 情景回放发现购电超限时，只能在剩余放电能力和 SOC 下限内增加放电；发现上网超限时，只能在剩余充电能力和 SOC 上限内增加吸收。
 
-该包络对声明情景提供逐小时净负载上界，因此适合验证峰值约束，但可能比中心预测计划更保守。情景集合之外的天气、行为、停电或设备故障不在证书范围内。
+最高负载/最低光伏包络提供逐小时净购电上界，适合构建保守购电策略，但不是上网功率上界。上网边界因此必须在每个原始情景中逐小时回放并单独证明；电池无法吸收且未配置光伏限发时，证书必须失败。包络把不同情景的逐时极值组合在一起，可能形成任何原始情景都不会出现的保守组合；其可行性是构造诊断，不属于 `declared_scenarios_only` 证书的通过条件。情景集合之外的天气、行为、停电或设备故障不在证书范围内。
 
 ## 输出解释
 
@@ -66,9 +67,14 @@ python scripts/planning/robust_plan.py \
 - `envelope.decision_trace`：每小时由哪些情景贡献最高负载和最低光伏。
 - `battery_context`：有电池时保留计划采用的容量及 SOC 上下界，供后续实时 SOC 单位换算交叉检查；无电池时为 `null`。
 - `shared_policy`：唯一共用的负载转移与电池策略。
-- `scenario_results`：每个情景的来源证据、优化前后费用、购售电、峰值、自发自用、碳排、期末 SOC 和逐小时回放。
-- `portfolio_summary`：概率加权的期望费用和碳排、最坏费用情景、最坏购电峰值。
+- `scenario_results`：每个情景的来源证据、优化前后费用、购售电、进出口边界状态、峰值、自发自用、碳排、期末 SOC 和逐小时回放。
+- `portfolio_summary`：概率加权的期望费用和碳排、最坏费用情景、最坏进出口峰值及最大边界超限。
 - `cost_delta_vs_perfect_foresight_heuristic`：共用策略相对“提前知道该情景后再运行同一启发式”的费用差；该参考不是数学全局最优值。
-- `robustness_certificate`：只证明声明情景中的峰值限制和期末 SOC 是否全部满足。`constraint_status` 单独报告约束是否通过；上游预测存在警告时，证书 `status` 为 `passed_with_evidence_warnings`，而不是无条件的 `passed`。`scope` 固定为 `declared_scenarios_only`。
+- `robustness_certificate`：只证明声明情景中的逐时进出口边界和期末 SOC 是否全部满足。进出口和综合状态分开报告；上游预测存在警告时，证书 `status` 为 `passed_with_evidence_warnings`，而不是无条件的 `passed`。`scope` 固定为 `declared_scenarios_only`。
+- `plan_identity`：包含输入指纹、约束集 ID 和覆盖完整计划内容的计划 ID。它用于发现意外修改或错配，不是带密钥的数字签名，不能证明提交者身份。
 
-证书失败时不得隐藏失败情景。先检查峰值约束是否物理可行、电池备用容量是否过高、可转移负载时间窗是否过窄，以及情景是否包含不一致的设备基线。
+约束判断始终使用未舍入的内部功率；仅在 JSON 输出时保留 6 位小数。后续监测器按该序列化精度设置容差，避免显示值等于上限却被误判为超限。
+
+证书失败时不得隐藏失败情景。先检查进出口边界是否物理可行、电池备用容量是否过高、可转移负载时间窗是否过窄，以及情景是否包含不一致的设备基线。
+
+计划到约束集的显式绑定参考了 [S2 JSON PEBC.Instruction](https://github.com/flexiblepower/s2-json/blob/main/messages/PEBC.Instruction.schema.json) 的 `power_constraints_id`；共享设备/站点容量参考了 [FlexMeasures group constraints](https://github.com/FlexMeasures/flexmeasures/blob/main/documentation/tut/toy-example-group-constraints.rst)；本实现采用本仓库自己的确定性 JSON 指纹和情景回放。

@@ -44,7 +44,9 @@ python scripts/planning/monitor_plan.py \
 }
 ```
 
-`plan` 必须是状态为 `ok`、模式为 `advisory_only` 的稳健规划结果。监测器会用每个情景的实际峰值和期末 SOC 重新核对情景布尔值、共用策略约束及证书摘要；不一致时返回 `stop` 和 `plan_evidence_inconsistent`，不盲信证书。
+`plan` 必须是状态为 `ok`、模式为 `advisory_only` 的稳健规划结果。监测器会重新计算计划 ID 和约束集 ID，并用每个情景的 24 个逐时负载、光伏、充放电和购售电重算功率平衡、进出口互斥、逐时边界、汇总峰值及期末 SOC；共用策略也执行同样的一致性检查。不一致时返回 `stop` 和 `plan_evidence_inconsistent`，不盲信证书、购售电字段或汇总峰值。由于计划 JSON 输出保留 6 位小数，独立重算使用与该序列化精度相匹配的微小容差。
+
+证书范围固定为 `declared_scenarios_only`：声明情景全部满足时，保守负载上界/光伏下界组合本身可以是不可行的构造诊断，不会被监测器额外改写为证书失败；但其共用策略字段若自相矛盾，仍会作为完整性问题停止。
 
 `interval_start` 必须精确匹配计划的某个小时；`recorded_at` 不得早于该小时结束时间；`evaluation_time` 不得早于观测时间。新鲜度按“区间结束到评估时间”计算，而不是按“数据写入到评估时间”计算，因此延迟补录的旧区间仍会判定为过期。结果同时报告写入延迟和写入后的等待时间。
 
@@ -68,9 +70,11 @@ SOC 不允许使用无单位数字：
 
 - `decision` 与 `reason_codes` 给出决策和机器可读原因。
 - `comparisons` 保留观测值、计划包络、实际触发阈值、声明情景 SOC 范围和 SOC 换算过程。
-- `plan_evidence` 保留证书状态、范围及上游证据警告。
+- `plan_evidence` 保留计划 ID、约束集 ID、证书状态、范围、完整性问题及上游证据警告。
 - `safety_boundary.device_control_permitted` 固定为 `false`。
 
 证据警告存在时，即使声明约束仍通过，也返回 `replan` 和 `plan_evidence_warnings_present`，要求刷新证据后重建计划。收到 `replan` 后，刷新负载和光伏预测，重新运行 `build_request.py` 与 `robust_plan.py`。收到 `stop` 后先解决数据新鲜度、SOC、证书一致性或约束失败原因，不要自动扩大安全边界。
+
+计划 ID 是无密钥 SHA-256 完整性标识，不是认证签名。能够同时改写计划和重新计算哈希的人仍可能伪造一份内部一致的计划；需要抵抗恶意修改时，应把预期计划 ID 存在独立可信位置，或在外层使用 HMAC/数字签名。
 
 滚动更新和实时 SOC 设计参考了 [EMHASS 的 MPC 核心概念](https://github.com/davidusb-geek/emhass/blob/master/docs/main_core_concepts.md)及其[电池实时参数说明](https://github.com/davidusb-geek/emhass/blob/master/docs/cookbook/battery_aware_runtime_params.md)；本实现为本仓库独立编写，并采用更严格的显式单位和停止状态。

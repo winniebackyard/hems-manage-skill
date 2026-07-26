@@ -3,11 +3,10 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
-
 SKILL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_DIR / "scripts" / "analytics"))
 
-from detect_anomalies import detect_anomalies  # noqa: E402
+from detect_anomalies import detect_anomalies
 
 
 def series(start, values, field="load_w", **constant):
@@ -74,6 +73,128 @@ class AnomalyDetectionTests(unittest.TestCase):
         self.assertEqual(event["evidence"]["maximum_absolute_residual_w"], 300)
         self.assertEqual(result["checks"]["energy_flow_residual"]["complete_sample_count"], 2)
 
+    def test_marks_rolling_upward_spike_without_modifying_data(self):
+        result = detect_anomalies({
+            "points": series(
+                "2026-01-01T00:00:00Z",
+                [100, 105, 95, 102, 5000],
+            ),
+            "thresholds": {
+                "rolling_spike_window_samples": 4,
+                "rolling_spike_min_samples": 4,
+                "rolling_spike_min_step_w": 500,
+                "rolling_spike_max_z_score": 3,
+            },
+        })
+
+        event = next(
+            item
+            for item in result["anomalies"]
+            if item["code"] == "rolling_upward_spike_candidate"
+        )
+        self.assertEqual(event["evidence"]["field"], "load_w")
+        self.assertEqual(
+            event["evidence"]["classification"],
+            "candidate_not_filter",
+        )
+        self.assertFalse(
+            result["checks"]["rolling_upward_spike_candidate"][
+                "data_modified"
+            ]
+        )
+
+    def test_rolling_spike_detects_zero_mad_fallback_but_allows_drop(self):
+        spike_result = detect_anomalies({
+            "points": series(
+                "2026-01-01T00:00:00Z",
+                [100, 100, 100, 5000],
+            ),
+            "thresholds": {
+                "rolling_spike_window_samples": 3,
+                "rolling_spike_min_samples": 3,
+                "rolling_spike_min_step_w": 500,
+            },
+        })
+        drop_result = detect_anomalies({
+            "points": series(
+                "2026-01-01T00:00:00Z",
+                [1000, 1010, 990, 0],
+            ),
+            "thresholds": {
+                "rolling_spike_window_samples": 3,
+                "rolling_spike_min_samples": 3,
+                "rolling_spike_min_step_w": 100,
+            },
+        })
+
+        self.assertIn(
+            "rolling_upward_spike_candidate",
+            spike_result["summary"]["codes"],
+        )
+        self.assertNotIn(
+            "rolling_upward_spike_candidate",
+            drop_result["summary"]["codes"],
+        )
+
+    def test_rolling_spike_resets_after_a_time_gap(self):
+        points = series(
+            "2026-01-01T00:00:00Z",
+            [100, 100, 100, 100],
+        )
+        points.append(
+            {
+                "timestamp": "2026-01-01T14:00:00+00:00",
+                "load_w": 5000,
+            }
+        )
+
+        result = detect_anomalies({
+            "points": points,
+            "thresholds": {
+                "rolling_spike_window_samples": 4,
+                "rolling_spike_min_samples": 4,
+                "rolling_spike_min_step_w": 500,
+            },
+        })
+
+        self.assertNotIn(
+            "rolling_upward_spike_candidate",
+            result["summary"]["codes"],
+        )
+        self.assertEqual(
+            result["checks"]["rolling_upward_spike_candidate"][
+                "time_gap_reset_count"
+            ],
+            1,
+        )
+
+    def test_sustained_step_rebuilds_baseline_after_confirmation(self):
+        result = detect_anomalies({
+            "points": series(
+                "2026-01-01T00:00:00Z",
+                [100, 100, 100, 100, 2000, 2000, 2000, 2000, 2000],
+            ),
+            "thresholds": {
+                "rolling_spike_window_samples": 4,
+                "rolling_spike_min_samples": 4,
+                "rolling_spike_min_step_w": 500,
+                "rolling_spike_step_confirmation_samples": 3,
+            },
+        })
+
+        events = [
+            item
+            for item in result["anomalies"]
+            if item["code"] == "rolling_upward_spike_candidate"
+        ]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            result["checks"]["rolling_upward_spike_candidate"][
+                "step_baseline_reset_count"
+            ],
+            1,
+        )
+
     def test_missing_flow_channels_are_not_assumed_zero(self):
         result = detect_anomalies({
             "points": series("2026-01-01T12:00:00Z", [1000, 1000]),
@@ -109,6 +230,20 @@ class AnomalyDetectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "numeric"):
             detect_anomalies({
                 "points": series("2026-01-01T00:00:00Z", [True, 2]),
+            })
+        with self.assertRaisesRegex(
+            ValueError,
+            "must not exceed",
+        ):
+            detect_anomalies({
+                "points": series(
+                    "2026-01-01T00:00:00Z",
+                    [1, 2, 3],
+                ),
+                "thresholds": {
+                    "rolling_spike_window_samples": 3,
+                    "rolling_spike_min_samples": 4,
+                },
             })
 
 

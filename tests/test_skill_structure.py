@@ -31,6 +31,7 @@ class SkillStructureTests(unittest.TestCase):
             "scripts/forecasting/requirements-training.txt",
             "scripts/ingestion/normalize.py",
             "scripts/planning/robust_engine.py",
+            "scripts/planning/plan_identity.py",
             "scripts/planning/robust_plan.py",
             "scripts/planning/scenario_builder.py",
             "scripts/planning/build_request.py",

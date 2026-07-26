@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-
 HOURS = 24
 EPSILON = 1e-9
 INPUT_SCHEMA_VERSION = "hems-optimization-v1"
@@ -79,7 +78,48 @@ class Battery:
 @dataclass(frozen=True)
 class Constraints:
     max_grid_import: float | None
+    max_grid_import_by_hour: tuple[float, ...] | None
+    max_grid_export: float | None
+    max_grid_export_by_hour: tuple[float, ...] | None
     allow_grid_charging: bool
+
+    def import_limits(self) -> list[float] | None:
+        return _effective_limits(
+            self.max_grid_import,
+            self.max_grid_import_by_hour,
+        )
+
+    def export_limits(self) -> list[float] | None:
+        return _effective_limits(
+            self.max_grid_export,
+            self.max_grid_export_by_hour,
+        )
+
+
+def _limit_profile(value: Any, path: str) -> tuple[float, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != HOURS:
+        raise OptimizationInputError(
+            f"{path} must contain exactly {HOURS} hourly values"
+        )
+    return tuple(
+        _number(item, f"{path}[{index}]", minimum=0)
+        for index, item in enumerate(value)
+    )
+
+
+def _effective_limits(
+    scalar: float | None,
+    profile: tuple[float, ...] | None,
+) -> list[float] | None:
+    if scalar is None and profile is None:
+        return None
+    if profile is None:
+        return [float(scalar)] * HOURS
+    if scalar is None:
+        return list(profile)
+    return [min(scalar, value) for value in profile]
 
 
 def _battery(payload: dict[str, Any]) -> Battery | None:
@@ -158,17 +198,101 @@ def _constraints(payload: dict[str, Any]) -> Constraints:
     raw = payload.get("constraints", {})
     if not isinstance(raw, dict):
         raise OptimizationInputError("constraints must be an object")
-    unknown = set(raw) - {"max_grid_import_kw", "allow_grid_charging"}
+    unknown = set(raw) - {
+        "max_grid_import_kw",
+        "max_grid_import_kw_by_hour",
+        "max_grid_export_kw",
+        "max_grid_export_kw_by_hour",
+        "allow_grid_charging",
+    }
     if unknown:
-        raise OptimizationInputError(f"unknown constraint: {sorted(unknown)[0]}")
+        raise OptimizationInputError(f"unknown constraint: {min(unknown)}")
     peak = raw.get("max_grid_import_kw")
     max_grid_import = None if peak is None else _number(
         peak, "constraints.max_grid_import_kw", minimum=0
     )
+    export = raw.get("max_grid_export_kw")
+    max_grid_export = None if export is None else _number(
+        export, "constraints.max_grid_export_kw", minimum=0
+    )
     allow_grid_charging = raw.get("allow_grid_charging", True)
     if not isinstance(allow_grid_charging, bool):
         raise OptimizationInputError("constraints.allow_grid_charging must be boolean")
-    return Constraints(max_grid_import, allow_grid_charging)
+    return Constraints(
+        max_grid_import=max_grid_import,
+        max_grid_import_by_hour=_limit_profile(
+            raw.get("max_grid_import_kw_by_hour"),
+            "constraints.max_grid_import_kw_by_hour",
+        ),
+        max_grid_export=max_grid_export,
+        max_grid_export_by_hour=_limit_profile(
+            raw.get("max_grid_export_kw_by_hour"),
+            "constraints.max_grid_export_kw_by_hour",
+        ),
+        allow_grid_charging=allow_grid_charging,
+    )
+
+
+def _grid_flows(
+    load: list[float],
+    pv: list[float],
+) -> tuple[list[float], list[float]]:
+    imports = [max(load[hour] - pv[hour], 0) for hour in range(HOURS)]
+    exports = [max(pv[hour] - load[hour], 0) for hour in range(HOURS)]
+    return imports, exports
+
+
+def _limit_violations(
+    imports: list[float],
+    exports: list[float],
+    import_limits: list[float] | None,
+    export_limits: list[float] | None,
+) -> dict[str, Any]:
+    import_excess = [
+        0.0
+        if import_limits is None
+        else max(imports[hour] - import_limits[hour], 0.0)
+        for hour in range(HOURS)
+    ]
+    export_excess = [
+        0.0
+        if export_limits is None
+        else max(exports[hour] - export_limits[hour], 0.0)
+        for hour in range(HOURS)
+    ]
+    violations = []
+    for hour in range(HOURS):
+        if import_excess[hour] > EPSILON:
+            violations.append(
+                {
+                    "hour": hour,
+                    "direction": "import",
+                    "actual_kw": round(imports[hour], 6),
+                    "limit_kw": round(import_limits[hour], 6),
+                    "excess_kw": round(import_excess[hour], 6),
+                }
+            )
+        if export_excess[hour] > EPSILON:
+            violations.append(
+                {
+                    "hour": hour,
+                    "direction": "export",
+                    "actual_kw": round(exports[hour], 6),
+                    "limit_kw": round(export_limits[hour], 6),
+                    "excess_kw": round(export_excess[hour], 6),
+                }
+            )
+    import_satisfied = not any(value > EPSILON for value in import_excess)
+    export_satisfied = not any(value > EPSILON for value in export_excess)
+    return {
+        "import_satisfied": import_satisfied,
+        "export_satisfied": export_satisfied,
+        "all_satisfied": import_satisfied and export_satisfied,
+        "maximum_import_violation_kw": round(max(import_excess, default=0.0), 6),
+        "maximum_export_violation_kw": round(max(export_excess, default=0.0), 6),
+        "total_violation_kwh": round(sum(import_excess) + sum(export_excess), 6),
+        "violations": violations,
+    }
 
 
 def _flow_metrics(
@@ -177,8 +301,7 @@ def _flow_metrics(
     import_price: list[float],
     export_price: list[float],
 ) -> dict[str, float | None]:
-    imports = [max(load[hour] - pv[hour], 0) for hour in range(HOURS)]
-    exports = [max(pv[hour] - load[hour], 0) for hour in range(HOURS)]
+    imports, exports = _grid_flows(load, pv)
     cost = sum(imports[h] * import_price[h] - exports[h] * export_price[h] for h in range(HOURS))
     pv_total = sum(pv)
     return {
@@ -189,6 +312,7 @@ def _flow_metrics(
         if pv_total > EPSILON
         else None,
         "peak_grid_import_kw": round(max(imports, default=0), 6),
+        "peak_grid_export_kw": round(max(exports, default=0), 6),
     }
 
 
@@ -198,7 +322,7 @@ def _shift_loads(
     import_price: list[float],
     export_price: list[float],
     raw_jobs: Any,
-    max_grid_import: float | None,
+    constraints: Constraints,
 ) -> tuple[list[float], list[dict[str, Any]]]:
     if raw_jobs is None:
         raw_jobs = []
@@ -252,20 +376,47 @@ def _shift_loads(
         load[hour] -= amount
 
     recommendations: list[dict[str, Any]] = []
+    import_limits = constraints.import_limits()
+    export_limits = constraints.export_limits()
     for identifier, power, duration, baseline, earliest, latest_end in parsed:
-        candidates: list[tuple[float, float, float, int, list[float]]] = []
+        candidates: list[
+            tuple[float, float, float, float, int, list[float]]
+        ] = []
         for start in range(earliest, latest_end - duration + 1):
             candidate = load.copy()
             for hour in range(start, start + duration):
                 candidate[hour] += power
             metrics = _flow_metrics(candidate, pv, import_price, export_price)
-            peak = float(metrics["peak_grid_import_kw"])
-            violation = max(peak - max_grid_import, 0) if max_grid_import is not None else 0
-            candidates.append(
-                (violation, float(metrics["cost"]), peak, start, candidate)
+            imports, exports = _grid_flows(candidate, pv)
+            assessment = _limit_violations(
+                imports,
+                exports,
+                import_limits,
+                export_limits,
             )
-        _, _, _, selected, load = min(
-            candidates, key=lambda item: (item[0], item[1], item[2], item[3])
+            peak = float(metrics["peak_grid_import_kw"])
+            candidates.append(
+                (
+                    float(assessment["total_violation_kwh"]),
+                    max(
+                        float(assessment["maximum_import_violation_kw"]),
+                        float(assessment["maximum_export_violation_kw"]),
+                    ),
+                    float(metrics["cost"]),
+                    peak,
+                    start,
+                    candidate,
+                )
+            )
+        _, _, _, _, selected, load = min(
+            candidates,
+            key=lambda item: (
+                item[0],
+                item[1],
+                item[2],
+                item[3],
+                item[4],
+            ),
         )
         recommendations.append(
             {
@@ -295,21 +446,38 @@ def _battery_schedule(
     high_price = max(import_price)
     soc = battery.initial_soc if battery else 0.0
     schedule: list[dict[str, float]] = []
+    import_limits = constraints.import_limits()
+    export_limits = constraints.export_limits()
 
     for hour in range(HOURS):
         net = load[hour] - pv[hour]
+        import_limit = None if import_limits is None else import_limits[hour]
+        export_limit = None if export_limits is None else export_limits[hour]
         charge = 0.0
         discharge = 0.0
         if battery:
-            def future_output_need(source_price: float, source_is_pv: bool) -> float:
+            def future_output_need(
+                source_price: float,
+                source_is_pv: bool,
+                current_hour: int = hour,
+            ) -> float:
                 need = 0.0
-                for future in range(hour + 1, HOURS):
+                for future in range(current_hour + 1, HOURS):
                     deficit = max(load[future] - pv[future], 0)
-                    forced = (
-                        constraints.max_grid_import is not None
-                        and deficit > constraints.max_grid_import + EPSILON
+                    future_import_limit = (
+                        None
+                        if import_limits is None
+                        else import_limits[future]
                     )
-                    source_cost = export_price[hour] if source_is_pv else source_price
+                    forced = (
+                        future_import_limit is not None
+                        and deficit > future_import_limit + EPSILON
+                    )
+                    source_cost = (
+                        export_price[current_hour]
+                        if source_is_pv
+                        else source_price
+                    )
                     economic = (
                         import_price[future]
                         * battery.charge_efficiency
@@ -320,13 +488,20 @@ def _battery_schedule(
                         need += min(deficit, battery.discharge_limit)
                 return need
 
-            def useful_charge_room(source_price: float, source_is_pv: bool) -> float:
+            def useful_charge_room(
+                source_price: float,
+                source_is_pv: bool,
+                current_soc: float = soc,
+            ) -> float:
                 required_soc = battery.target_soc + (
                     future_output_need(source_price, source_is_pv)
                     / battery.discharge_efficiency
                 )
                 desired_soc = min(required_soc, battery.maximum_soc)
-                return max(desired_soc - soc, 0) / battery.charge_efficiency
+                return (
+                    max(desired_soc - current_soc, 0)
+                    / battery.charge_efficiency
+                )
 
             if net < -EPSILON:
                 charge = min(
@@ -357,12 +532,28 @@ def _battery_schedule(
                         useful_charge_room(import_price[hour], False),
                     )
 
-            if charge > EPSILON and constraints.max_grid_import is not None:
+            room_input = max(
+                (battery.maximum_soc - soc) / battery.charge_efficiency,
+                0.0,
+            )
+            if net < -EPSILON and export_limit is not None:
+                required_absorption = max(-net - export_limit, 0.0)
+                feasible_absorption = min(
+                    -net,
+                    battery.charge_limit,
+                    room_input,
+                )
+                charge = max(
+                    charge,
+                    min(required_absorption, feasible_absorption),
+                )
+
+            if charge > EPSILON and import_limit is not None:
                 grid_without_charge = max(net, 0)
                 pv_surplus = max(-net, 0)
                 charge = min(
                     charge,
-                    pv_surplus + max(constraints.max_grid_import - grid_without_charge, 0),
+                    pv_surplus + max(import_limit - grid_without_charge, 0),
                 )
             soc += charge * battery.charge_efficiency
 
@@ -371,8 +562,8 @@ def _battery_schedule(
                 discharge = min(net, battery.discharge_limit, available_output)
                 soc -= discharge / battery.discharge_efficiency
 
-            if constraints.max_grid_import is not None and charge <= EPSILON:
-                required = max(net - discharge - constraints.max_grid_import, 0)
+            if import_limit is not None and charge <= EPSILON:
+                required = max(net - discharge - import_limit, 0)
                 available_output = max(soc - battery.target_soc, 0) * battery.discharge_efficiency
                 extra = min(required, battery.discharge_limit - discharge, available_output)
                 discharge += max(extra, 0)
@@ -381,11 +572,11 @@ def _battery_schedule(
         grid_balance = net + charge - discharge
         schedule.append(
             {
-                "charge_kwh": round(charge, 6),
-                "discharge_kwh": round(discharge, 6),
-                "soc_end_kwh": round(soc, 6),
-                "grid_import_kwh": round(max(grid_balance, 0), 6),
-                "grid_export_kwh": round(max(-grid_balance, 0), 6),
+                "charge_kwh": charge,
+                "discharge_kwh": discharge,
+                "soc_end_kwh": soc,
+                "grid_import_kwh": max(grid_balance, 0),
+                "grid_export_kwh": max(-grid_balance, 0),
             }
         )
 
@@ -412,6 +603,7 @@ def _optimized_metrics(
         if pv_total > EPSILON
         else None,
         "peak_grid_import_kw": round(max(imports, default=0), 6),
+        "peak_grid_export_kw": round(max(exports, default=0), 6),
     }
 
 
@@ -436,19 +628,30 @@ def optimize_household_energy(payload: Any) -> dict[str, Any]:
         import_price,
         export_price,
         payload.get("shiftable_loads", []),
-        constraints.max_grid_import,
+        constraints,
     )
     schedule, warnings = _battery_schedule(
         shifted_load, pv, import_price, export_price, battery, constraints
     )
     before = _flow_metrics(load, pv, import_price, export_price)
     after = _optimized_metrics(schedule, pv, import_price, export_price)
-    peak_satisfied = constraints.max_grid_import is None or (
-        float(after["peak_grid_import_kw"]) <= constraints.max_grid_import + EPSILON
+    import_limits = constraints.import_limits()
+    export_limits = constraints.export_limits()
+    assessment = _limit_violations(
+        [row["grid_import_kwh"] for row in schedule],
+        [row["grid_export_kwh"] for row in schedule],
+        import_limits,
+        export_limits,
     )
-    if not peak_satisfied:
+    if not assessment["import_satisfied"]:
         warnings.append(
-            "The max_grid_import_kw constraint is infeasible with the supplied load, PV, and battery limits."
+            "The grid import limit is infeasible with the supplied load, PV, "
+            "and battery limits."
+        )
+    if not assessment["export_satisfied"]:
+        warnings.append(
+            "The grid export limit is infeasible with the supplied load, PV, "
+            "and battery limits; no unconfigured PV curtailment was assumed."
         )
     if sum(pv) <= EPSILON:
         warnings.append("PV generation is zero; PV self-consumption ratio is not applicable.")
@@ -463,11 +666,39 @@ def optimize_household_energy(payload: Any) -> dict[str, Any]:
                 "pv_kwh": round(pv[hour], 6),
                 "import_price_per_kwh": round(import_price[hour], 6),
                 "export_price_per_kwh": round(export_price[hour], 6),
-                "battery_charge_kwh": row["charge_kwh"],
-                "battery_discharge_kwh": row["discharge_kwh"],
-                "battery_soc_end_kwh": row["soc_end_kwh"] if battery else None,
-                "grid_import_kwh": row["grid_import_kwh"],
-                "grid_export_kwh": row["grid_export_kwh"],
+                "battery_charge_kwh": round(row["charge_kwh"], 6),
+                "battery_discharge_kwh": round(row["discharge_kwh"], 6),
+                "battery_soc_end_kwh": (
+                    round(row["soc_end_kwh"], 6) if battery else None
+                ),
+                "grid_import_kwh": round(row["grid_import_kwh"], 6),
+                "grid_export_kwh": round(row["grid_export_kwh"], 6),
+                "site_power_kw": round(
+                    row["grid_import_kwh"] - row["grid_export_kwh"],
+                    6,
+                ),
+                "max_grid_import_kw": (
+                    None
+                    if import_limits is None
+                    else round(import_limits[hour], 6)
+                ),
+                "max_grid_export_kw": (
+                    None
+                    if export_limits is None
+                    else round(export_limits[hour], 6)
+                ),
+                "grid_import_limit_satisfied": (
+                    None
+                    if import_limits is None
+                    else row["grid_import_kwh"]
+                    <= import_limits[hour] + EPSILON
+                ),
+                "grid_export_limit_satisfied": (
+                    None
+                    if export_limits is None
+                    else row["grid_export_kwh"]
+                    <= export_limits[hour] + EPSILON
+                ),
             }
         )
 
@@ -499,10 +730,34 @@ def optimize_household_energy(payload: Any) -> dict[str, Any]:
         },
         "constraints": {
             "max_grid_import_kw": constraints.max_grid_import,
+            "max_grid_import_kw_by_hour": (
+                None
+                if constraints.max_grid_import_by_hour is None
+                else list(constraints.max_grid_import_by_hour)
+            ),
+            "effective_max_grid_import_kw": import_limits,
+            "max_grid_export_kw": constraints.max_grid_export,
+            "max_grid_export_kw_by_hour": (
+                None
+                if constraints.max_grid_export_by_hour is None
+                else list(constraints.max_grid_export_by_hour)
+            ),
+            "effective_max_grid_export_kw": export_limits,
             "allow_grid_charging": constraints.allow_grid_charging,
-            "max_grid_import_satisfied": peak_satisfied,
+            "max_grid_import_satisfied": assessment["import_satisfied"],
+            "max_grid_export_satisfied": assessment["export_satisfied"],
+            "grid_power_limits_satisfied": assessment["all_satisfied"],
+            "maximum_import_violation_kw": assessment[
+                "maximum_import_violation_kw"
+            ],
+            "maximum_export_violation_kw": assessment[
+                "maximum_export_violation_kw"
+            ],
+            "violations": assessment["violations"],
             "target_final_soc_kwh": battery.target_soc if battery else None,
-            "actual_final_soc_kwh": schedule[-1]["soc_end_kwh"] if battery else None,
+            "actual_final_soc_kwh": (
+                round(schedule[-1]["soc_end_kwh"], 6) if battery else None
+            ),
         },
         "warnings": warnings,
     }

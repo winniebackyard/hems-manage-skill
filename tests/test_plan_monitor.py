@@ -12,9 +12,10 @@ SCRIPTS_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(PLANNING_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from generate_examples import robust_planning_example  # noqa: E402
-from monitor_engine import PlanMonitorInputError, assess_plan  # noqa: E402
-from robust_engine import robust_plan  # noqa: E402
+from generate_examples import robust_planning_example
+from monitor_engine import PlanMonitorInputError, assess_plan
+from plan_identity import fingerprint
+from robust_engine import robust_plan
 
 
 def monitor_request() -> dict:
@@ -46,6 +47,12 @@ def monitor_request() -> dict:
             "soc_deviation_kwh": 0.25,
         },
     }
+
+
+def refresh_plan_id(plan: dict) -> None:
+    material = copy.deepcopy(plan)
+    material["plan_identity"].pop("plan_id")
+    plan["plan_identity"]["plan_id"] = fingerprint(material)
 
 
 class PlanMonitorTests(unittest.TestCase):
@@ -196,6 +203,9 @@ class PlanMonitorTests(unittest.TestCase):
         request["plan"]["scenario_results"][0]["after"][
             "peak_grid_import_kw"
         ] = 100
+        request["plan"]["scenario_results"][0]["hourly"][0][
+            "grid_import_kwh"
+        ] = 100
 
         result = assess_plan(request)
 
@@ -208,16 +218,188 @@ class PlanMonitorTests(unittest.TestCase):
 
     def test_evidence_warnings_trigger_replan(self):
         request = monitor_request()
-        certificate = request["plan"]["robustness_certificate"]
-        certificate["status"] = "passed_with_evidence_warnings"
-        certificate["evidence_warnings_present"] = True
-        certificate["evidence_warnings"] = ["forecast evidence is stale"]
+        planning_request = robust_planning_example()
+        planning_request["scenarios"][0]["provenance"]["warnings"] = [
+            "forecast evidence is stale"
+        ]
+        request["plan"] = robust_plan(planning_request)
 
         result = assess_plan(request)
 
         self.assertEqual(result["decision"], "replan")
         self.assertIn(
             "plan_evidence_warnings_present", result["reason_codes"]
+        )
+
+    def test_stops_when_plan_content_no_longer_matches_plan_id(self):
+        request = monitor_request()
+        request["plan"]["portfolio_summary"]["expected_policy_cost"] += 0.01
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "stop")
+        self.assertIn("plan_evidence_inconsistent", result["reason_codes"])
+        self.assertIn(
+            "plan_id_mismatch",
+            result["plan_evidence"]["integrity_issues"],
+        )
+
+    def test_accepts_serialized_values_at_the_exact_grid_limit(self):
+        planning_request = robust_planning_example()
+        planning_request["battery"] = None
+        planning_request["shiftable_loads"] = []
+        planning_request["constraints"] = {
+            "allow_grid_charging": False,
+            "max_grid_import_kw": 1.2345676,
+        }
+        for scenario in planning_request["scenarios"]:
+            scenario["load_kwh"] = [1.2345676] * 24
+            scenario["pv_kwh"] = [0.0] * 24
+        plan = robust_plan(planning_request)
+        interval_start = datetime.fromisoformat(
+            plan["planning_context"]["timestamps"][0]
+        )
+        recorded_at = interval_start + timedelta(hours=1)
+        request = {
+            "schema_version": "hems-plan-monitor-v1",
+            "plan": plan,
+            "evaluation_time": (
+                recorded_at + timedelta(minutes=5)
+            ).isoformat(),
+            "observation": {
+                "interval_start": interval_start.isoformat(),
+                "recorded_at": recorded_at.isoformat(),
+                "load_kwh": 1.2345676,
+                "pv_kwh": 0.0,
+            },
+            "thresholds": monitor_request()["thresholds"],
+        }
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "continue")
+        self.assertTrue(
+            result["plan_evidence"]["constraints_independently_verified"]
+        )
+
+    def test_certificate_scope_does_not_require_envelope_feasibility(self):
+        planning_request = robust_planning_example()
+        planning_request["battery"] = None
+        planning_request["shiftable_loads"] = []
+        planning_request["constraints"] = {
+            "allow_grid_charging": False,
+            "max_grid_import_kw": 0.0,
+        }
+        planning_request["scenarios"] = [
+            {
+                "id": "balanced",
+                "probability": 0.5,
+                "provenance": {
+                    "source": "unit-test fixture",
+                    "method": "correlated load and PV",
+                },
+                "load_kwh": [5.0] * 24,
+                "pv_kwh": [5.0] * 24,
+            },
+            {
+                "id": "idle",
+                "probability": 0.5,
+                "provenance": {
+                    "source": "unit-test fixture",
+                    "method": "correlated load and PV",
+                },
+                "load_kwh": [0.0] * 24,
+                "pv_kwh": [0.0] * 24,
+            },
+        ]
+        plan = robust_plan(planning_request)
+        self.assertEqual(
+            plan["robustness_certificate"]["constraint_status"],
+            "passed",
+        )
+        self.assertFalse(
+            plan["shared_policy"]["constraints"][
+                "max_grid_import_satisfied"
+            ]
+        )
+        interval_start = datetime.fromisoformat(
+            plan["planning_context"]["timestamps"][0]
+        )
+        recorded_at = interval_start + timedelta(hours=1)
+        request = {
+            "schema_version": "hems-plan-monitor-v1",
+            "plan": plan,
+            "evaluation_time": (
+                recorded_at + timedelta(minutes=5)
+            ).isoformat(),
+            "observation": {
+                "interval_start": interval_start.isoformat(),
+                "recorded_at": recorded_at.isoformat(),
+                "load_kwh": 5.0,
+                "pv_kwh": 0.0,
+            },
+            "thresholds": monitor_request()["thresholds"],
+        }
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "continue")
+        self.assertNotIn(
+            "plan_constraints_failed",
+            result["reason_codes"],
+        )
+
+    def test_stops_when_rehashed_plan_breaks_physical_power_balance(self):
+        request = monitor_request()
+        plan = request["plan"]
+        scenario = plan["scenario_results"][0]
+        row = scenario["hourly"][0]
+        row["grid_import_kwh"] += 0.25
+        row["site_power_kw"] += 0.25
+        refresh_plan_id(plan)
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "stop")
+        self.assertIn(
+            "plan_evidence_inconsistent",
+            result["reason_codes"],
+        )
+        self.assertIn(
+            f"{scenario['id']}:hour_0:power_balance_mismatch",
+            result["plan_evidence"]["integrity_issues"],
+        )
+
+    def test_stops_when_rehashed_plan_imports_and_exports_together(self):
+        request = monitor_request()
+        plan = request["plan"]
+        scenario = plan["scenario_results"][0]
+        row = scenario["hourly"][0]
+        row["grid_import_kwh"] += 0.1
+        row["grid_export_kwh"] = 0.1
+        refresh_plan_id(plan)
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "stop")
+        self.assertIn(
+            f"{scenario['id']}:hour_0:simultaneous_import_export",
+            result["plan_evidence"]["integrity_issues"],
+        )
+
+    def test_stops_when_rehashed_plan_falsifies_site_power(self):
+        request = monitor_request()
+        plan = request["plan"]
+        scenario = plan["scenario_results"][0]
+        scenario["hourly"][0]["site_power_kw"] += 0.1
+        refresh_plan_id(plan)
+
+        result = assess_plan(request)
+
+        self.assertEqual(result["decision"], "stop")
+        self.assertIn(
+            f"{scenario['id']}:hour_0:site_power_mismatch",
+            result["plan_evidence"]["integrity_issues"],
         )
 
     def test_rejects_ambiguous_or_impossible_soc_units(self):

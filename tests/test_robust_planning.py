@@ -9,7 +9,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 PLANNING_DIR = SKILL_DIR / "scripts" / "planning"
 sys.path.insert(0, str(PLANNING_DIR))
 
-from robust_engine import RobustPlanningInputError, robust_plan  # noqa: E402
+from robust_engine import RobustPlanningInputError, robust_plan
 
 
 def request_payload():
@@ -99,6 +99,16 @@ class RobustPlanningTests(unittest.TestCase):
             result["robustness_certificate"]["peak_limit_satisfied_all"]
         )
         self.assertTrue(
+            result["robustness_certificate"][
+                "grid_power_limits_satisfied_all"
+            ]
+        )
+        self.assertIsNone(
+            result["robustness_certificate"][
+                "export_limit_satisfied_all"
+            ]
+        )
+        self.assertTrue(
             result["robustness_certificate"]["target_final_soc_satisfied_all"]
         )
         self.assertEqual(
@@ -124,6 +134,14 @@ class RobustPlanningTests(unittest.TestCase):
                 "min_soc_kwh": 0.5,
                 "max_soc_kwh": 5.0,
             },
+        )
+        self.assertTrue(
+            result["plan_identity"]["plan_id"].startswith("sha256:")
+        )
+        self.assertTrue(
+            result["plan_identity"]["constraint_set_id"].startswith(
+                "sha256:"
+            )
         )
 
     def test_envelope_uses_hourly_maximum_load_and_minimum_pv(self):
@@ -236,6 +254,69 @@ class RobustPlanningTests(unittest.TestCase):
             result["robustness_certificate"]["peak_limit_satisfied_all"]
         )
         self.assertTrue(any("does not satisfy" in item for item in result["warnings"]))
+
+    def test_certificate_uses_unrounded_internal_power(self):
+        payload = request_payload()
+        payload["battery"] = None
+        payload["shiftable_loads"] = []
+        payload["constraints"]["max_grid_import_kw"] = 1.2345676
+        for scenario in payload["scenarios"]:
+            scenario["load_kwh"] = [1.2345676] * 24
+            scenario["pv_kwh"] = [0.0] * 24
+
+        result = robust_plan(payload)
+
+        self.assertEqual(
+            result["scenario_results"][0]["hourly"][0][
+                "grid_import_kwh"
+            ],
+            1.234568,
+        )
+        self.assertEqual(
+            result["robustness_certificate"]["constraint_status"],
+            "passed",
+        )
+        self.assertTrue(
+            result["robustness_certificate"][
+                "import_limit_satisfied_all"
+            ]
+        )
+
+    def test_certifies_hourly_export_limit_with_conditional_absorption(self):
+        payload = request_payload()
+        export_limits = [10.0] * 24
+        export_limits[12] = 2.0
+        payload["constraints"]["max_grid_export_kw_by_hour"] = export_limits
+
+        result = robust_plan(payload)
+
+        certificate = result["robustness_certificate"]
+        self.assertTrue(certificate["export_limit_satisfied_all"])
+        self.assertTrue(certificate["grid_power_limits_satisfied_all"])
+        for scenario in result["scenario_results"]:
+            self.assertLessEqual(
+                scenario["hourly"][12]["grid_export_kwh"],
+                2.0,
+            )
+
+    def test_fails_export_certificate_when_no_physical_sink_exists(self):
+        payload = request_payload()
+        payload["battery"] = None
+        payload["shiftable_loads"] = []
+        payload["constraints"]["max_grid_export_kw"] = 0.1
+
+        result = robust_plan(payload)
+
+        certificate = result["robustness_certificate"]
+        self.assertEqual(certificate["status"], "failed")
+        self.assertFalse(certificate["export_limit_satisfied_all"])
+        self.assertFalse(certificate["grid_power_limits_satisfied_all"])
+        self.assertGreater(
+            result["portfolio_summary"][
+                "maximum_export_limit_violation_kw"
+            ],
+            0,
+        )
 
     def test_rejects_scenario_that_cannot_contain_shiftable_baseline(self):
         payload = request_payload()

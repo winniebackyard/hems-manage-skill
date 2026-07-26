@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Any
+
+from plan_identity import verify_plan_identity
 
 INPUT_SCHEMA_VERSION = "hems-plan-monitor-v1"
 OUTPUT_SCHEMA_VERSION = "hems-plan-monitor-result-v1"
@@ -37,6 +40,7 @@ THRESHOLD_FIELDS = {
     "soc_deviation_kwh",
 }
 EPSILON = 1e-9
+SERIALIZATION_TOLERANCE = 5e-6
 
 
 class PlanMonitorInputError(ValueError):
@@ -88,6 +92,90 @@ def _timestamp(value: Any, path: str) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise PlanMonitorInputError(f"{path} must include a UTC offset")
     return parsed
+
+
+def _limit_series(value: Any, path: str) -> list[float] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != 24:
+        raise PlanMonitorInputError(f"{path} must contain 24 values or be null")
+    return [
+        _number(item, f"{path}[{index}]")
+        for index, item in enumerate(value)
+    ]
+
+
+def _signed_number(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PlanMonitorInputError(f"{path} must be a finite number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise PlanMonitorInputError(f"{path} must be a finite number")
+    return result
+
+
+def _hourly_power_flows(
+    rows: list[Any],
+    path: str,
+    issue_prefix: str,
+    issues: list[str],
+) -> tuple[list[float], list[float]]:
+    imports = []
+    exports = []
+    for hour, raw in enumerate(rows):
+        row_path = f"{path}[{hour}]"
+        row = _object(raw, row_path)
+        load = _number(
+            row.get("load_after_shift_kwh"),
+            f"{row_path}.load_after_shift_kwh",
+        )
+        pv = _number(row.get("pv_kwh"), f"{row_path}.pv_kwh")
+        charge = _number(
+            row.get("battery_charge_kwh"),
+            f"{row_path}.battery_charge_kwh",
+        )
+        discharge = _number(
+            row.get("battery_discharge_kwh"),
+            f"{row_path}.battery_discharge_kwh",
+        )
+        grid_import = _number(
+            row.get("grid_import_kwh"),
+            f"{row_path}.grid_import_kwh",
+        )
+        grid_export = _number(
+            row.get("grid_export_kwh"),
+            f"{row_path}.grid_export_kwh",
+        )
+        site_power = _signed_number(
+            row.get("site_power_kw"),
+            f"{row_path}.site_power_kw",
+        )
+        declared_balance = grid_import - grid_export
+        physical_balance = load - pv + charge - discharge
+        if (
+            grid_import > SERIALIZATION_TOLERANCE
+            and grid_export > SERIALIZATION_TOLERANCE
+        ):
+            issues.append(
+                f"{issue_prefix}:hour_{hour}:simultaneous_import_export"
+            )
+        if (
+            abs(declared_balance - physical_balance)
+            > SERIALIZATION_TOLERANCE
+        ):
+            issues.append(
+                f"{issue_prefix}:hour_{hour}:power_balance_mismatch"
+            )
+        if (
+            abs(site_power - declared_balance)
+            > SERIALIZATION_TOLERANCE
+        ):
+            issues.append(
+                f"{issue_prefix}:hour_{hour}:site_power_mismatch"
+            )
+        imports.append(grid_import)
+        exports.append(grid_export)
+    return imports, exports
 
 
 def _thresholds(raw: Any) -> dict[str, float]:
@@ -255,7 +343,7 @@ def _plan_context(plan: dict[str, Any]) -> tuple[list[datetime], int]:
         _timestamp(value, f"plan.planning_context.timestamps[{index}]")
         for index, value in enumerate(raw_timestamps)
     ]
-    for earlier, later in zip(timestamps, timestamps[1:]):
+    for earlier, later in pairwise(timestamps):
         if later - earlier != timedelta(hours=1):
             raise PlanMonitorInputError(
                 "plan.planning_context.timestamps must be contiguous hourly values"
@@ -275,6 +363,12 @@ def assess_plan(payload: Any) -> dict[str, Any]:
 
     plan = _object(request.get("plan"), "plan")
     timestamps, interval_minutes = _plan_context(plan)
+    plan_integrity_issues = verify_plan_identity(plan)
+    plan_identity = (
+        plan["plan_identity"]
+        if isinstance(plan.get("plan_identity"), dict)
+        else {}
+    )
     plan_capacity_kwh = _plan_battery_capacity(plan)
     evaluation_time = _timestamp(
         request.get("evaluation_time"), "evaluation_time"
@@ -368,22 +462,77 @@ def assess_plan(payload: Any) -> dict[str, Any]:
     policy_constraints = _object(
         policy.get("constraints"), "plan.shared_policy.constraints"
     )
-    raw_grid_limit = policy_constraints.get("max_grid_import_kw")
-    grid_limit = (
-        None
-        if raw_grid_limit is None
-        else _number(
-            raw_grid_limit,
-            "plan.shared_policy.constraints.max_grid_import_kw",
-        )
+    import_limits = _limit_series(
+        policy_constraints.get("effective_max_grid_import_kw"),
+        "plan.shared_policy.constraints.effective_max_grid_import_kw",
     )
-    shared_peak_satisfied = policy_constraints.get(
+    export_limits = _limit_series(
+        policy_constraints.get("effective_max_grid_export_kw"),
+        "plan.shared_policy.constraints.effective_max_grid_export_kw",
+    )
+    shared_imports, shared_exports = _hourly_power_flows(
+        hourly,
+        "plan.shared_policy.hourly",
+        "shared_policy",
+        plan_integrity_issues,
+    )
+    shared_import_satisfied = policy_constraints.get(
         "max_grid_import_satisfied"
     )
-    if not isinstance(shared_peak_satisfied, bool):
+    if not isinstance(shared_import_satisfied, bool):
         raise PlanMonitorInputError(
             "plan.shared_policy.constraints.max_grid_import_satisfied "
             "must be boolean"
+        )
+    shared_export_satisfied = policy_constraints.get(
+        "max_grid_export_satisfied"
+    )
+    if not isinstance(shared_export_satisfied, bool):
+        raise PlanMonitorInputError(
+            "plan.shared_policy.constraints.max_grid_export_satisfied "
+            "must be boolean"
+        )
+    shared_grid_satisfied = policy_constraints.get(
+        "grid_power_limits_satisfied"
+    )
+    if not isinstance(shared_grid_satisfied, bool):
+        raise PlanMonitorInputError(
+            "plan.shared_policy.constraints.grid_power_limits_satisfied "
+            "must be boolean"
+        )
+    if shared_grid_satisfied != (
+        shared_import_satisfied and shared_export_satisfied
+    ):
+        plan_integrity_issues.append(
+            "shared_policy_grid_limit_summary_mismatch"
+        )
+    derived_shared_import = (
+        import_limits is None
+        or all(
+            value <= import_limits[hour] + SERIALIZATION_TOLERANCE
+            for hour, value in enumerate(shared_imports)
+        )
+    )
+    derived_shared_export = (
+        export_limits is None
+        or all(
+            value <= export_limits[hour] + SERIALIZATION_TOLERANCE
+            for hour, value in enumerate(shared_exports)
+        )
+    )
+    if shared_import_satisfied != derived_shared_import:
+        plan_integrity_issues.append(
+            "shared_policy_import_summary_mismatch"
+        )
+    if shared_export_satisfied != derived_shared_export:
+        plan_integrity_issues.append(
+            "shared_policy_export_summary_mismatch"
+        )
+    if shared_grid_satisfied != (
+        derived_shared_import and derived_shared_export
+    ):
+        plan_integrity_issues.append(
+            "shared_policy_grid_constraint_summary_mismatch"
         )
     raw_target_soc = policy_constraints.get("target_final_soc_kwh")
     target_final_soc = (
@@ -408,19 +557,6 @@ def assess_plan(payload: Any) -> dict[str, Any]:
             "plan shared-policy target and actual final SOC must be "
             "consistently present or absent"
         )
-    shared_target_satisfied = (
-        target_final_soc is None
-        or actual_final_soc + EPSILON >= target_final_soc
-    )
-    plan_integrity_issues = []
-    if not shared_peak_satisfied:
-        plan_integrity_issues.append(
-            "shared_policy_reports_peak_constraint_failure"
-        )
-    if not shared_target_satisfied:
-        plan_integrity_issues.append(
-            "shared_policy_reports_final_soc_failure"
-        )
     scenario_results = plan.get("scenario_results")
     if not isinstance(scenario_results, list) or len(scenario_results) < 2:
         raise PlanMonitorInputError(
@@ -428,7 +564,9 @@ def assess_plan(payload: Any) -> dict[str, Any]:
         )
     scenario_soc_values = []
     scenario_ids = []
-    derived_peak_flags = []
+    derived_import_flags = []
+    derived_export_flags = []
+    derived_grid_flags = []
     derived_final_soc_flags = []
     for scenario_index, scenario_raw in enumerate(scenario_results):
         scenario = _object(
@@ -452,11 +590,22 @@ def assess_plan(payload: Any) -> dict[str, Any]:
             )
         scenario_ids.append(scenario_id)
         reported_peak_flag = scenario.get("peak_limit_satisfied")
+        reported_import_flag = scenario.get("import_limit_satisfied")
+        reported_export_flag = scenario.get("export_limit_satisfied")
+        reported_grid_flag = scenario.get("grid_power_limits_satisfied")
         reported_final_flag = scenario.get("target_final_soc_satisfied")
-        if not isinstance(reported_peak_flag, bool):
+        if not all(
+            isinstance(value, bool)
+            for value in (
+                reported_peak_flag,
+                reported_import_flag,
+                reported_export_flag,
+                reported_grid_flag,
+            )
+        ):
             raise PlanMonitorInputError(
                 f"plan.scenario_results[{scenario_index}]"
-                ".peak_limit_satisfied must be boolean"
+                " grid-limit summaries must be boolean"
             )
         if not isinstance(reported_final_flag, bool):
             raise PlanMonitorInputError(
@@ -472,16 +621,67 @@ def assess_plan(payload: Any) -> dict[str, Any]:
             f"plan.scenario_results[{scenario_index}]"
             ".after.peak_grid_import_kw",
         )
-        derived_peak = (
-            True
-            if grid_limit is None
-            else scenario_peak <= grid_limit + EPSILON
+        scenario_export_peak = _number(
+            after.get("peak_grid_export_kw"),
+            f"plan.scenario_results[{scenario_index}]"
+            ".after.peak_grid_export_kw",
         )
-        if reported_peak_flag != derived_peak:
+        scenario_imports, scenario_exports = _hourly_power_flows(
+            scenario_hourly,
+            f"plan.scenario_results[{scenario_index}].hourly",
+            scenario_id,
+            plan_integrity_issues,
+        )
+        if (
+            abs(scenario_peak - max(scenario_imports))
+            > SERIALIZATION_TOLERANCE
+        ):
+            plan_integrity_issues.append(
+                f"{scenario_id}:peak_import_metric_mismatch"
+            )
+        if (
+            abs(scenario_export_peak - max(scenario_exports))
+            > SERIALIZATION_TOLERANCE
+        ):
+            plan_integrity_issues.append(
+                f"{scenario_id}:peak_export_metric_mismatch"
+            )
+        derived_import = (
+            import_limits is None
+            or all(
+                value
+                <= import_limits[hour] + SERIALIZATION_TOLERANCE
+                for hour, value in enumerate(scenario_imports)
+            )
+        )
+        derived_export = (
+            export_limits is None
+            or all(
+                value
+                <= export_limits[hour] + SERIALIZATION_TOLERANCE
+                for hour, value in enumerate(scenario_exports)
+            )
+        )
+        derived_grid = derived_import and derived_export
+        if reported_peak_flag != derived_import:
             plan_integrity_issues.append(
                 f"{scenario_id}:peak_constraint_summary_mismatch"
             )
-        derived_peak_flags.append(derived_peak)
+        if reported_import_flag != derived_import:
+            plan_integrity_issues.append(
+                f"{scenario_id}:import_constraint_summary_mismatch"
+            )
+        if reported_export_flag != derived_export:
+            plan_integrity_issues.append(
+                f"{scenario_id}:export_constraint_summary_mismatch"
+            )
+        if reported_grid_flag != derived_grid:
+            plan_integrity_issues.append(
+                f"{scenario_id}:grid_constraint_summary_mismatch"
+            )
+        derived_import_flags.append(derived_import)
+        derived_export_flags.append(derived_export)
+        derived_grid_flags.append(derived_grid)
         final_row = _object(
             scenario_hourly[-1],
             f"plan.scenario_results[{scenario_index}].hourly[23]",
@@ -615,19 +815,45 @@ def assess_plan(payload: Any) -> dict[str, Any]:
             "plan.robustness_certificate.evidence_warnings must be an array "
             "of non-empty strings"
         )
-    derived_peak_all = (
-        None if grid_limit is None else all(derived_peak_flags)
+    derived_import_all = (
+        None if import_limits is None else all(derived_import_flags)
     )
+    derived_export_all = (
+        None if export_limits is None else all(derived_export_flags)
+    )
+    derived_grid_all = all(derived_grid_flags)
     derived_final_soc_all = all(derived_final_soc_flags)
     derived_constraint_passed = (
-        derived_peak_all is not False
+        derived_grid_all
         and derived_final_soc_all
-        and shared_peak_satisfied
-        and shared_target_satisfied
     )
-    if certificate.get("peak_limit_satisfied_all") != derived_peak_all:
+    if (
+        certificate.get("peak_limit_satisfied_all")
+        != derived_import_all
+    ):
         plan_integrity_issues.append(
             "certificate_peak_summary_mismatch"
+        )
+    if (
+        certificate.get("import_limit_satisfied_all")
+        != derived_import_all
+    ):
+        plan_integrity_issues.append(
+            "certificate_import_summary_mismatch"
+        )
+    if (
+        certificate.get("export_limit_satisfied_all")
+        != derived_export_all
+    ):
+        plan_integrity_issues.append(
+            "certificate_export_summary_mismatch"
+        )
+    if (
+        certificate.get("grid_power_limits_satisfied_all")
+        != derived_grid_all
+    ):
+        plan_integrity_issues.append(
+            "certificate_grid_summary_mismatch"
         )
     if (
         certificate.get("target_final_soc_satisfied_all")
@@ -775,6 +1001,8 @@ def assess_plan(payload: Any) -> dict[str, Any]:
         },
         "thresholds": thresholds,
         "plan_evidence": {
+            "plan_id": plan_identity.get("plan_id"),
+            "constraint_set_id": plan_identity.get("constraint_set_id"),
             "certificate_status": certificate_status,
             "constraint_status": constraint_status,
             "scope": certificate.get("scope"),

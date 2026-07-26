@@ -7,10 +7,10 @@ import argparse
 import json
 import math
 import statistics
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 
 POWER_FIELDS = (
     "load_w",
@@ -20,6 +20,7 @@ POWER_FIELDS = (
     "battery_charge_w",
     "battery_discharge_w",
 )
+EPSILON = 1e-9
 DEFAULT_THRESHOLDS: dict[str, float] = {
     "night_start_hour": 0,
     "night_end_hour": 5,
@@ -40,12 +41,17 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
     "flow_residual_abs_w": 100,
     "flow_residual_pct_load": 5,
     "flow_residual_minutes": 30,
+    "rolling_spike_window_samples": 30,
+    "rolling_spike_min_samples": 10,
+    "rolling_spike_max_z_score": 5,
+    "rolling_spike_min_step_w": 1000,
+    "rolling_spike_step_confirmation_samples": 3,
 }
 
 
 def _number(value: Any, label: str, *, non_negative: bool = True) -> float:
     if isinstance(value, bool):
-        raise ValueError(f"{label} must be numeric")
+        raise ValueError(f"{label} must be numeric")  # noqa: TRY004
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
@@ -73,7 +79,9 @@ def _parse_points(raw_points: Any, label: str = "points") -> tuple[list[dict[str
     points: list[dict[str, Any]] = []
     for index, raw in enumerate(raw_points):
         if not isinstance(raw, dict):
-            raise ValueError(f"{label}[{index}] must be an object")
+            raise ValueError(  # noqa: TRY004
+                f"{label}[{index}] must be an object"
+            )
         point: dict[str, Any] = {"timestamp": _timestamp(raw.get("timestamp")), "present": set()}
         for field in POWER_FIELDS:
             if field in raw and raw[field] is not None:
@@ -104,7 +112,7 @@ def _thresholds(raw: Any) -> dict[str, float]:
     if raw is None:
         return dict(DEFAULT_THRESHOLDS)
     if not isinstance(raw, dict):
-        raise ValueError("thresholds must be an object")
+        raise ValueError("thresholds must be an object")  # noqa: TRY004
     unknown = sorted(set(raw) - set(DEFAULT_THRESHOLDS))
     if unknown:
         raise ValueError(f"unknown thresholds: {', '.join(unknown)}")
@@ -118,6 +126,21 @@ def _thresholds(raw: Any) -> dict[str, float]:
         raise ValueError("night_start_hour must be before night_end_hour")
     if result["daylight_start_hour"] >= result["daylight_end_hour"]:
         raise ValueError("daylight_start_hour must be before daylight_end_hour")
+    for key in (
+        "rolling_spike_window_samples",
+        "rolling_spike_min_samples",
+        "rolling_spike_step_confirmation_samples",
+    ):
+        if result[key] < 2 or not result[key].is_integer():
+            raise ValueError(f"thresholds.{key} must be an integer >= 2")
+    if (
+        result["rolling_spike_min_samples"]
+        > result["rolling_spike_window_samples"]
+    ):
+        raise ValueError(
+            "rolling_spike_min_samples must not exceed "
+            "rolling_spike_window_samples"
+        )
     return result
 
 
@@ -189,7 +212,7 @@ def _night_values(points: list[dict[str, Any]], thresholds: dict[str, float]) ->
 
 def detect_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ValueError("input must be an object")
+        raise ValueError("input must be an object")  # noqa: TRY004
     points, cadence = _parse_points(payload.get("points"))
     thresholds = _thresholds(payload.get("thresholds"))
     anomalies: list[dict[str, Any]] = []
@@ -240,6 +263,134 @@ def detect_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
             }))
     checks["sensor_freeze"] = {"status": "evaluated" if frozen_fields else "not_evaluated", "fields": frozen_fields}
 
+    spike_fields = []
+    spike_count = 0
+    gap_reset_count = 0
+    step_baseline_reset_count = 0
+    window_size = int(thresholds["rolling_spike_window_samples"])
+    min_samples = int(thresholds["rolling_spike_min_samples"])
+    step_confirmation_samples = int(
+        thresholds["rolling_spike_step_confirmation_samples"]
+    )
+    for field in POWER_FIELDS:
+        field_points = [
+            point for point in points if field in point["present"]
+        ]
+        if len(field_points) < min_samples + 1:
+            continue
+        spike_fields.append(field)
+        accepted_history: list[tuple[datetime, float]] = []
+        pending_step: list[tuple[datetime, float]] = []
+        for point in field_points:
+            value = point[field]
+            timestamp = point["timestamp"]
+            latest_timestamp = (
+                pending_step[-1][0]
+                if pending_step
+                else accepted_history[-1][0]
+                if accepted_history
+                else None
+            )
+            if (
+                latest_timestamp is not None
+                and (timestamp - latest_timestamp).total_seconds() / 60
+                > cadence * 1.5
+            ):
+                accepted_history.clear()
+                pending_step.clear()
+                gap_reset_count += 1
+            history = [
+                item[1] for item in accepted_history[-window_size:]
+            ]
+            is_candidate = False
+            median = None
+            mad = None
+            modified_z = None
+            if len(history) >= min_samples:
+                median = statistics.median(history)
+                step = value - median
+                if step >= thresholds["rolling_spike_min_step_w"]:
+                    deviations = [
+                        abs(item - median) for item in history
+                    ]
+                    mad = statistics.median(deviations)
+                    if mad <= EPSILON:
+                        is_candidate = True
+                    else:
+                        modified_z = 0.6745 * step / mad
+                        is_candidate = (
+                            modified_z
+                            > thresholds["rolling_spike_max_z_score"]
+                        )
+            if is_candidate:
+                same_step_tolerance = max(
+                    thresholds["rolling_spike_min_step_w"] * 0.1,
+                    thresholds["sensor_freeze_epsilon_w"],
+                )
+                continues_step = (
+                    bool(pending_step)
+                    and (
+                        timestamp - pending_step[-1][0]
+                    ).total_seconds()
+                    / 60
+                    <= cadence * 1.5
+                    and abs(
+                        value
+                        - statistics.median(
+                            item[1] for item in pending_step
+                        )
+                    )
+                    <= same_step_tolerance
+                )
+                if continues_step:
+                    pending_step.append((timestamp, value))
+                else:
+                    pending_step = [(timestamp, value)]
+                    spike_count += 1
+                    anomalies.append(
+                        _event(
+                            "rolling_upward_spike_candidate",
+                            [point],
+                            cadence,
+                            {
+                                "field": field,
+                                "value_w": round(value, 6),
+                                "rolling_median_w": round(
+                                    float(median),
+                                    6,
+                                ),
+                                "rolling_mad_w": round(float(mad), 6),
+                                "modified_z_score": (
+                                    None
+                                    if modified_z is None
+                                    else round(modified_z, 6)
+                                ),
+                                "minimum_step_w": thresholds[
+                                    "rolling_spike_min_step_w"
+                                ],
+                                "window_sample_count": len(history),
+                                "classification": (
+                                    "candidate_not_filter"
+                                ),
+                            },
+                        )
+                    )
+                if len(pending_step) >= step_confirmation_samples:
+                    accepted_history = pending_step[-window_size:]
+                    pending_step = []
+                    step_baseline_reset_count += 1
+                continue
+            pending_step.clear()
+            accepted_history.append((timestamp, value))
+    checks["rolling_upward_spike_candidate"] = {
+        "status": "evaluated" if spike_fields else "not_evaluated",
+        "fields": spike_fields,
+        "candidate_count": spike_count,
+        "data_modified": False,
+        "time_gap_reset_count": gap_reset_count,
+        "step_baseline_reset_count": step_baseline_reset_count,
+    }
+
     def daylight(point):
         return (
             thresholds["daylight_start_hour"]
@@ -266,7 +417,11 @@ def detect_anomalies(payload: dict[str, Any]) -> dict[str, Any]:
             continue
         clipping_days += 1
         floor = daily_max * (1 - thresholds["pv_clipping_tolerance_pct"] / 100)
-        for run in _runs(day_points, lambda point: point["pv_w"] >= floor, cadence):
+        for run in _runs(
+            day_points,
+            lambda point, floor=floor: point["pv_w"] >= floor,
+            cadence,
+        ):
             if len(run) >= thresholds["pv_clipping_min_samples"] and _duration(run, cadence) >= thresholds["pv_clipping_minutes"]:
                 anomalies.append(_event("pv_clipping_candidate", run, cadence, {
                     "daily_max_w": round(daily_max, 6),

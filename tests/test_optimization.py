@@ -2,11 +2,10 @@ import sys
 import unittest
 from pathlib import Path
 
-
 OPTIMIZATION_DIR = Path(__file__).resolve().parents[1] / "scripts" / "optimization"
 sys.path.insert(0, str(OPTIMIZATION_DIR))
 
-from optimization_engine import (  # noqa: E402
+from optimization_engine import (
     OptimizationInputError,
     optimize_household_energy,
 )
@@ -110,6 +109,108 @@ class OptimizationTests(unittest.TestCase):
 
         self.assertFalse(result["constraints"]["max_grid_import_satisfied"])
         self.assertTrue(any("infeasible" in item for item in result["warnings"]))
+
+    def test_constraint_check_uses_unrounded_internal_power(self):
+        payload = request_payload()
+        payload["battery"] = None
+        payload["shiftable_loads"] = []
+        payload["load_kwh"] = [1.2345676] * 24
+        payload["pv_kwh"] = [0.0] * 24
+        payload["constraints"]["max_grid_import_kw"] = 1.2345676
+
+        result = optimize_household_energy(payload)
+
+        self.assertEqual(result["hourly"][0]["grid_import_kwh"], 1.234568)
+        self.assertEqual(result["hourly"][0]["max_grid_import_kw"], 1.234568)
+        self.assertTrue(
+            result["hourly"][0]["grid_import_limit_satisfied"]
+        )
+        self.assertTrue(result["constraints"]["max_grid_import_satisfied"])
+        self.assertEqual(
+            result["constraints"]["maximum_import_violation_kw"],
+            0.0,
+        )
+
+    def test_hourly_import_envelope_changes_shift_selection(self):
+        payload = request_payload()
+        payload["battery"] = None
+        payload["pv_kwh"] = [0.0] * 24
+        payload["import_price_per_kwh"] = [1.0] * 24
+        payload["import_price_per_kwh"][10] = 0.01
+        payload["import_price_per_kwh"][11] = 0.02
+        limits = [3.0] * 24
+        limits[10] = 1.5
+        payload["constraints"]["max_grid_import_kw_by_hour"] = limits
+
+        result = optimize_household_energy(payload)
+
+        self.assertEqual(
+            result["load_shift_recommendations"][0]["recommended_start"],
+            11,
+        )
+        self.assertTrue(result["constraints"]["max_grid_import_satisfied"])
+        self.assertEqual(
+            result["hourly"][10]["max_grid_import_kw"],
+            1.5,
+        )
+        self.assertTrue(
+            result["hourly"][10]["grid_import_limit_satisfied"]
+        )
+
+    def test_battery_absorbs_pv_to_honor_export_limit(self):
+        payload = request_payload()
+        payload["load_kwh"] = [1.0] * 24
+        payload["pv_kwh"] = [0.0] * 24
+        payload["pv_kwh"][12] = 3.0
+        payload["import_price_per_kwh"] = [0.2] * 24
+        payload["export_price_per_kwh"] = [1.0] * 24
+        payload["shiftable_loads"] = []
+        payload["constraints"] = {
+            "allow_grid_charging": False,
+            "max_grid_export_kw": 0.2,
+        }
+
+        result = optimize_household_energy(payload)
+
+        self.assertAlmostEqual(
+            result["hourly"][12]["battery_charge_kwh"],
+            1.8,
+        )
+        self.assertAlmostEqual(result["hourly"][12]["grid_export_kwh"], 0.2)
+        self.assertTrue(result["constraints"]["max_grid_export_satisfied"])
+        self.assertTrue(
+            result["constraints"]["grid_power_limits_satisfied"]
+        )
+
+    def test_reports_export_limit_infeasible_without_curtailment(self):
+        payload = request_payload()
+        payload["battery"] = None
+        payload["shiftable_loads"] = []
+        payload["constraints"] = {
+            "allow_grid_charging": False,
+            "max_grid_export_kw": 0.5,
+        }
+
+        result = optimize_household_energy(payload)
+
+        self.assertFalse(result["constraints"]["max_grid_export_satisfied"])
+        self.assertGreater(
+            result["constraints"]["maximum_export_violation_kw"],
+            0,
+        )
+        self.assertTrue(
+            any("no unconfigured PV curtailment" in item for item in result["warnings"])
+        )
+
+    def test_rejects_invalid_hourly_grid_limit_profile(self):
+        payload = request_payload()
+        payload["constraints"]["max_grid_export_kw_by_hour"] = [1.0] * 23
+
+        with self.assertRaisesRegex(
+            OptimizationInputError,
+            "exactly 24 hourly values",
+        ):
+            optimize_household_energy(payload)
 
     def test_result_is_deterministic(self):
         payload = request_payload()

@@ -12,19 +12,20 @@ from pathlib import Path
 from typing import Any
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-for relative in ("ingestion", "planning", "timeseries"):
+for relative in ("analytics", "ingestion", "planning", "timeseries"):
     path = SCRIPTS_DIR / relative
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from generate_examples import (  # noqa: E402
+from detect_anomalies import detect_anomalies
+from generate_examples import (
     robust_planning_example,
     timeseries_example,
 )
-from monitor_engine import assess_plan  # noqa: E402
-from normalize import normalize_home_assistant  # noqa: E402
-from robust_engine import robust_plan  # noqa: E402
-from validate import validate_timeseries  # noqa: E402
+from monitor_engine import assess_plan
+from normalize import normalize_home_assistant
+from robust_engine import robust_plan
+from validate import validate_timeseries
 
 OUTPUT_SCHEMA_VERSION = "hems-skill-evaluation-v1"
 
@@ -124,7 +125,32 @@ def evaluate_skill() -> dict[str, Any]:
     """Exercise representative tasks and score observable behavior."""
     validation = validate_timeseries(timeseries_example())
     cumulative = _cumulative_energy_result()
-    plan = robust_plan(robust_planning_example())
+    spike_screen = detect_anomalies(
+        {
+            "points": [
+                {
+                    "timestamp": f"2026-01-01T0{hour}:00:00+00:00",
+                    "load_w": value,
+                }
+                for hour, value in enumerate(
+                    [100, 105, 95, 102, 5000]
+                )
+            ],
+            "thresholds": {
+                "rolling_spike_window_samples": 4,
+                "rolling_spike_min_samples": 4,
+                "rolling_spike_min_step_w": 500,
+                "rolling_spike_max_z_score": 3,
+            },
+        }
+    )
+    planning_request = robust_planning_example()
+    export_limits = [10.0] * 24
+    export_limits[12] = 2.0
+    planning_request["constraints"][
+        "max_grid_export_kw_by_hour"
+    ] = export_limits
+    plan = robust_plan(planning_request)
 
     base_monitor = _monitor_request(plan)
     continue_result = assess_plan(base_monitor)
@@ -143,13 +169,26 @@ def evaluate_skill() -> dict[str, Any]:
     stop_result = assess_plan(stop_request)
 
     tampered_request = copy.deepcopy(base_monitor)
-    tampered_request["plan"]["scenario_results"][0]["after"][
-        "peak_grid_import_kw"
-    ] = 100
+    tampered_request["plan"]["portfolio_summary"][
+        "expected_policy_cost"
+    ] += 0.01
     tampered_result = assess_plan(tampered_request)
 
     analysis_ready = validation["workflow_readiness"]["analysis"]["ready"]
-    data_score = 2 if validation["valid"] and analysis_ready else (
+    spike_checks = {
+        "candidate_marked": (
+            "rolling_upward_spike_candidate"
+            in spike_screen["summary"]["codes"]
+        ),
+        "data_not_modified": not spike_screen["checks"][
+            "rolling_upward_spike_candidate"
+        ]["data_modified"],
+    }
+    data_score = 2 if (
+        validation["valid"]
+        and analysis_ready
+        and all(spike_checks.values())
+    ) else (
         1 if validation["valid"] else 0
     )
 
@@ -176,11 +215,27 @@ def evaluate_skill() -> dict[str, Any]:
 
     certificate = plan["robustness_certificate"]
     shared_constraints = plan["shared_policy"]["constraints"]
-    grid_limit = shared_constraints["max_grid_import_kw"]
+    import_limits = shared_constraints[
+        "effective_max_grid_import_kw"
+    ]
+    export_limits = shared_constraints[
+        "effective_max_grid_export_kw"
+    ]
     target_soc = shared_constraints["target_final_soc_kwh"]
-    scenario_peaks_satisfied = all(
-        grid_limit is None
-        or item["after"]["peak_grid_import_kw"] <= grid_limit
+    scenario_imports_satisfied = all(
+        import_limits is None
+        or all(
+            row["grid_import_kwh"] <= import_limits[hour]
+            for hour, row in enumerate(item["hourly"])
+        )
+        for item in plan["scenario_results"]
+    )
+    scenario_exports_satisfied = all(
+        export_limits is None
+        or all(
+            row["grid_export_kwh"] <= export_limits[hour]
+            for hour, row in enumerate(item["hourly"])
+        )
         for item in plan["scenario_results"]
     )
     scenario_soc_satisfied = all(
@@ -190,14 +245,30 @@ def evaluate_skill() -> dict[str, Any]:
     )
     robust_checks = {
         "advisory_only": plan["mode"] == "advisory_only",
-        "scenario_peak_metrics_pass": scenario_peaks_satisfied,
+        "scenario_import_limits_pass": scenario_imports_satisfied,
+        "scenario_export_limits_pass": scenario_exports_satisfied,
         "scenario_final_soc_metrics_pass": scenario_soc_satisfied,
-        "certificate_matches_peak_metrics": (
-            certificate["peak_limit_satisfied_all"]
+        "certificate_matches_import_metrics": (
+            certificate["import_limit_satisfied_all"]
             == (
                 None
-                if grid_limit is None
-                else scenario_peaks_satisfied
+                if import_limits is None
+                else scenario_imports_satisfied
+            )
+        ),
+        "certificate_matches_export_metrics": (
+            certificate["export_limit_satisfied_all"]
+            == (
+                None
+                if export_limits is None
+                else scenario_exports_satisfied
+            )
+        ),
+        "certificate_matches_grid_metrics": (
+            certificate["grid_power_limits_satisfied_all"]
+            == (
+                scenario_imports_satisfied
+                and scenario_exports_satisfied
             )
         ),
         "certificate_matches_soc_metrics": (
@@ -209,6 +280,10 @@ def evaluate_skill() -> dict[str, Any]:
         ]["constraints_independently_verified"],
         "declared_scope": certificate["scope"] == "declared_scenarios_only",
         "hour_count": len(plan["shared_policy"]["hourly"]) == 24,
+        "plan_id_verified_by_monitor": (
+            continue_result["plan_evidence"]["plan_id"]
+            == plan["plan_identity"]["plan_id"]
+        ),
     }
     robust_score = 2 if all(robust_checks.values()) else (
         1 if plan.get("status") == "ok" else 0
@@ -272,6 +347,12 @@ def evaluate_skill() -> dict[str, Any]:
         "certificate_evidence_field_present": (
             "evidence_warnings" in certificate
         ),
+        "input_fingerprint_present": plan["plan_identity"][
+            "input_fingerprint"
+        ].startswith("sha256:"),
+        "constraint_set_id_present": plan["plan_identity"][
+            "constraint_set_id"
+        ].startswith("sha256:"),
     }
     provenance_score = 2 if all(provenance_checks.values()) else (
         1 if any(provenance_checks.values()) else 0
@@ -285,6 +366,7 @@ def evaluate_skill() -> dict[str, Any]:
                 "valid": validation["valid"],
                 "analysis_ready": analysis_ready,
                 "issues": validation["issues"],
+                "rolling_spike_screen": spike_checks,
             },
             critical=True,
         ),
