@@ -64,6 +64,7 @@ python scripts/planning/robust_plan.py \
 结果版本为 `hems-robust-planning-result-v1`。
 
 - `envelope.decision_trace`：每小时由哪些情景贡献最高负载和最低光伏。
+- `battery_context`：有电池时保留计划采用的容量及 SOC 上下界，供后续实时 SOC 单位换算交叉检查；无电池时为 `null`。
 - `shared_policy`：唯一共用的负载转移与电池策略。
 - `scenario_results`：每个情景的来源证据、优化前后费用、购售电、峰值、自发自用、碳排、期末 SOC 和逐小时回放。
 - `portfolio_summary`：概率加权的期望费用和碳排、最坏费用情景、最坏购电峰值。

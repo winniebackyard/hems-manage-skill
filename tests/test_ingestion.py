@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 SKILL_DIR = Path(__file__).resolve().parents[1]
 INGESTION_DIR = SKILL_DIR / "scripts" / "ingestion"
 sys.path.insert(0, str(INGESTION_DIR))
@@ -223,6 +222,252 @@ class IngestionTests(unittest.TestCase):
             ]
         ]
         with self.assertRaisesRegex(IngestionError, "accumulating sensor"):
+            normalize_home_assistant(payload, mapping)
+
+    def test_home_assistant_converts_cumulative_energy_to_interval_power(self):
+        mapping = {
+            "source_type": "home_assistant_history",
+            "source_id": "energy-meter-test",
+            "channels": {
+                "load_w": {
+                    "source": "sensor.house_energy",
+                    "unit": "kWh",
+                    "measurement": "cumulative_energy",
+                }
+            },
+            "resample": {
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-01-01T02:00:00Z",
+                "interval_minutes": 60,
+                "max_age_minutes": 60,
+            },
+        }
+        payload = [
+            [
+                {
+                    "entity_id": "sensor.house_energy",
+                    "state": "100",
+                    "last_changed": "2026-01-01T00:00:00Z",
+                    "attributes": {
+                        "device_class": "energy",
+                        "state_class": "total_increasing",
+                        "unit_of_measurement": "kWh",
+                    },
+                },
+                {
+                    "state": "100.75",
+                    "last_changed": "2026-01-01T01:00:00Z",
+                },
+                {
+                    "state": "101.25",
+                    "last_changed": "2026-01-01T02:00:00Z",
+                },
+            ]
+        ]
+
+        result = normalize_home_assistant(payload, mapping)
+
+        self.assertEqual(
+            [point["load_w"] for point in result["points"]],
+            [750.0, 500.0],
+        )
+        self.assertEqual(
+            result["provenance"]["quality"]["energy_reset_by_channel"],
+            {"load_w": 0},
+        )
+        self.assertEqual(
+            result["provenance"]["transformations"][0]["operation"],
+            "interval_delta_to_average_power",
+        )
+
+    def test_home_assistant_does_not_invent_energy_across_meter_reset(self):
+        mapping = {
+            "source_type": "home_assistant_history",
+            "source_id": "energy-reset-test",
+            "channels": {
+                "load_w": {
+                    "source": "sensor.house_energy",
+                    "unit": "kWh",
+                    "measurement": "cumulative_energy",
+                }
+            },
+            "resample": {
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-01-01T02:00:00Z",
+                "interval_minutes": 60,
+                "max_age_minutes": 60,
+            },
+        }
+        payload = [
+            [
+                {
+                    "entity_id": "sensor.house_energy",
+                    "state": "100",
+                    "last_changed": "2026-01-01T00:00:00Z",
+                    "attributes": {
+                        "device_class": "energy",
+                        "state_class": "total_increasing",
+                        "unit_of_measurement": "kWh",
+                    },
+                },
+                {
+                    "state": "100.5",
+                    "last_changed": "2026-01-01T01:00:00Z",
+                },
+                {
+                    "state": "0.2",
+                    "last_changed": "2026-01-01T01:30:00Z",
+                },
+                {
+                    "state": "0.4",
+                    "last_changed": "2026-01-01T02:00:00Z",
+                },
+            ]
+        ]
+
+        result = normalize_home_assistant(payload, mapping)
+
+        self.assertEqual(result["points"][0]["load_w"], 500.0)
+        self.assertIsNone(result["points"][1]["load_w"])
+        self.assertEqual(
+            result["provenance"]["quality"]["energy_reset_by_channel"],
+            {"load_w": 1},
+        )
+        self.assertIn(
+            "cumulative_energy_resets_were_preserved_as_missing",
+            result["provenance"]["warnings"],
+        )
+
+    def test_cumulative_energy_does_not_assign_multi_interval_change(self):
+        mapping = {
+            "source_type": "home_assistant_history",
+            "source_id": "energy-low-frequency-test",
+            "channels": {
+                "load_w": {
+                    "source": "sensor.house_energy",
+                    "unit": "kWh",
+                    "measurement": "cumulative_energy",
+                }
+            },
+            "resample": {
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-01-01T02:00:00Z",
+                "interval_minutes": 60,
+                "max_age_minutes": 120,
+            },
+        }
+        payload = [
+            [
+                {
+                    "entity_id": "sensor.house_energy",
+                    "state": "100",
+                    "last_changed": "2025-12-31T23:30:00Z",
+                    "attributes": {
+                        "device_class": "energy",
+                        "state_class": "total_increasing",
+                        "unit_of_measurement": "kWh",
+                    },
+                },
+                {
+                    "state": "101",
+                    "last_changed": "2026-01-01T01:30:00Z",
+                },
+            ]
+        ]
+
+        result = normalize_home_assistant(payload, mapping)
+
+        self.assertEqual(result["points"][0]["load_w"], 0.0)
+        self.assertIsNone(result["points"][1]["load_w"])
+        self.assertEqual(
+            result["provenance"]["quality"][
+                "ambiguous_energy_timing_by_channel"
+            ],
+            {"load_w": 1},
+        )
+        self.assertIn(
+            "cumulative_energy_changes_spanning_multiple_intervals_"
+            "were_preserved_as_missing",
+            result["provenance"]["warnings"],
+        )
+
+    def test_cumulative_energy_requires_home_assistant_energy_semantics(self):
+        mapping = {
+            "source_type": "home_assistant_history",
+            "source_id": "energy-semantics-test",
+            "channels": {
+                "load_w": {
+                    "source": "sensor.house_energy",
+                    "unit": "kWh",
+                    "measurement": "cumulative_energy",
+                }
+            },
+            "resample": {
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-01-01T01:00:00Z",
+                "interval_minutes": 60,
+                "max_age_minutes": 60,
+            },
+        }
+        payload = [
+            [
+                {
+                    "entity_id": "sensor.house_energy",
+                    "state": "100",
+                    "last_changed": "2026-01-01T00:00:00Z",
+                    "attributes": {
+                        "device_class": "power",
+                        "state_class": "measurement",
+                        "unit_of_measurement": "kWh",
+                    },
+                },
+                {
+                    "state": "101",
+                    "last_changed": "2026-01-01T01:00:00Z",
+                },
+            ]
+        ]
+
+        with self.assertRaisesRegex(IngestionError, "state_class"):
+            normalize_home_assistant(payload, mapping)
+
+    def test_cumulative_energy_requires_observed_unit_metadata(self):
+        mapping = {
+            "source_type": "home_assistant_history",
+            "source_id": "energy-unit-test",
+            "channels": {
+                "load_w": {
+                    "source": "sensor.house_energy",
+                    "unit": "kWh",
+                    "measurement": "cumulative_energy",
+                }
+            },
+            "resample": {
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-01-01T01:00:00Z",
+                "interval_minutes": 60,
+                "max_age_minutes": 60,
+            },
+        }
+        payload = [
+            [
+                {
+                    "entity_id": "sensor.house_energy",
+                    "state": "100",
+                    "last_changed": "2026-01-01T00:00:00Z",
+                    "attributes": {
+                        "device_class": "energy",
+                        "state_class": "total_increasing",
+                    },
+                },
+                {
+                    "state": "101",
+                    "last_changed": "2026-01-01T01:00:00Z",
+                },
+            ]
+        ]
+
+        with self.assertRaisesRegex(IngestionError, "observed unit"):
             normalize_home_assistant(payload, mapping)
 
     def test_cli_emits_normalized_timeseries(self):

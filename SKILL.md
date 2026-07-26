@@ -1,6 +1,6 @@
 ---
 name: hems-manager
-description: 使用确定性工具分析和规划家庭能源系统，支持家电功率查询、实测比较、时序数据校验与能量平衡、电费计算、异常与周期分析、电能质量、光伏和负载预测、预测评估、电池与可转移负载调度、多预测情景稳健规划、光伏/电池/逆变器容量估算、碳排估算和安全分流。适用于家庭用电、光伏、电池、电网、家电、电费、峰值、自发自用、异常、P10/P50/P90、多情景风险、预测、调度及系统选型问题。
+description: 使用确定性工具分析和规划家庭能源系统，支持家电功率查询、实测比较、时序数据校验与能量平衡、电费计算、异常与周期分析、电能质量、光伏和负载预测、预测评估、电池与可转移负载调度、多预测情景稳健规划、执行偏差监测、光伏/电池/逆变器容量估算、碳排估算和安全分流。适用于家庭用电、光伏、电池、电网、家电、电费、峰值、自发自用、异常、P10/P50/P90、多情景风险、预测、调度及系统选型问题。
 ---
 
 # 家庭能源管理
@@ -44,8 +44,10 @@ description: 使用确定性工具分析和规划家庭能源系统，支持家�
 | 生成 24 小时电池和可转移负载建议计划 | 阅读 `references/optimization.md`，运行 `scripts/optimization/optimize.py` |
 | 将负载分位数与光伏点预测转换为有来源的规划情景 | 阅读 `references/robust-planning.md`，运行 `scripts/planning/build_request.py` |
 | 在多个负载/光伏情景下生成一份共用计划并验证最坏情况 | 阅读 `references/robust-planning.md`，运行 `scripts/planning/robust_plan.py` |
+| 根据已完成小时的实测负载、光伏和 SOC 判断继续、重规划或停止 | 阅读 `references/plan-monitoring.md`，运行 `scripts/planning/monitor_plan.py` |
 | 初步估算光伏、电池和逆变器容量 | 阅读 `references/system-sizing.md`，运行 `scripts/sizing/system_sizing.py` |
 | 检查数据库、模型包和可选依赖 | 运行 `scripts/doctor.py` |
+| 执行代表性工作流质量评分 | 阅读 `references/quality-evaluation.md`，运行 `scripts/evaluate_skill.py` |
 | 生成合法示例 JSON | 运行 `scripts/generate_examples.py --output-dir <目录>` |
 | 构建或审计家电数据库 | 运行 `scripts/build_database.py` 或 `scripts/validate_database.py` |
 
@@ -62,6 +64,8 @@ python scripts/ingestion/normalize.py --input meter.csv --mapping mapping.json -
 python scripts/timeseries/validate.py --input examples/timeseries.json
 python scripts/planning/build_request.py --load-forecast load-result.json --pv-forecast pv-result.json --config examples/robust-planning-config.json --output robust-request.json
 python scripts/planning/robust_plan.py --input examples/robust-planning.json
+python scripts/planning/monitor_plan.py --input monitor-request.json
+python scripts/evaluate_skill.py
 ```
 
 电价和碳排因子仅为命令格式示例；实际分析必须替换为用户确认且有来源的值。
@@ -92,6 +96,8 @@ python scripts/forecasting/forecast.py load --input forecast-request.json
 
 存在两个及以上合理预测情景时，不得只挑选最有利情景。运行稳健规划，将逐小时最高负载和最低光伏组成保守包络，生成一份条件式共用策略，再在每个声明情景中回放。报告情景概率、期望结果、最坏情况、相对逐情景预知启发式的代价，以及仅对声明情景有效的稳健性证书。碳强度必须随输入提供来源。
 
+计划执行期间，每个完整小时用实测区间电量和当前电池 SOC 运行监测器。SOC 必须显式声明 `kWh`、`fraction` 或 `percent`；不得猜测百分数与小数。观测过期、SOC 缺失或计划证书失败时停止依赖计划；超出声明阈值时刷新预测并重规划。不得把 `continue` 解释为设备控制许可。
+
 容量估算需要代表性日用电量、峰值负载、峰值日照小时、损耗、目标光伏覆盖率和可选备电时长。报告光伏 kWp、电池标称/可用 kWh、逆变器最低连续 kW、假设和警告。浪涌、保护、线缆、散热、结构、遮挡和法规设计必须交给合格工程师。
 
 ## 维护
@@ -103,6 +109,7 @@ python scripts/doctor.py
 python scripts/doctor.py --deep
 python scripts/generate_examples.py --output-dir examples
 python scripts/validate_database.py
+python scripts/evaluate_skill.py
 ```
 
 标准库工作流不需要预测依赖时，缺少可选预测依赖只作为警告；SQLite 数据库或模型包损坏属于错误。
@@ -113,14 +120,15 @@ python scripts/validate_database.py
 - 数据库结构：`references/database-schema.md`
 - 数据来源与置信度：`references/data-sources.md`
 - 数据契约、区间语义、拓扑与任务准入：`references/data-contracts.md`
-- CSV 与 Home Assistant 数据导入：`references/ingestion.md`
+- CSV、Home Assistant 功率与累计电能导入：`references/ingestion.md`
 - P/Q/S/PF：`references/electrical-concepts.md`
 - 时序分析与能量平衡：`references/timeseries-analysis.md`、`references/energy-reconciliation.md`
 - 计费：`references/billing.md`
 - 异常与周期对比：`references/anomaly-analysis.md`
 - 电能质量：`references/power-quality.md`
 - 预测与评估：`references/forecasting.md`、`references/forecast-evaluation.md`
-- 调度、稳健规划与容量估算：`references/optimization.md`、`references/robust-planning.md`、`references/system-sizing.md`
+- 调度、稳健规划、执行监测与容量估算：`references/optimization.md`、`references/robust-planning.md`、`references/plan-monitoring.md`、`references/system-sizing.md`
+- 任务级质量评估：`references/quality-evaluation.md`
 - 安全边界：`references/safety-boundaries.md`
 
 ## 回答规范

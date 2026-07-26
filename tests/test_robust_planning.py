@@ -117,6 +117,14 @@ class RobustPlanningTests(unittest.TestCase):
         self.assertIsNotNone(
             result["portfolio_summary"]["expected_policy_carbon_kg"]
         )
+        self.assertEqual(
+            result["battery_context"],
+            {
+                "capacity_kwh": 5.0,
+                "min_soc_kwh": 0.5,
+                "max_soc_kwh": 5.0,
+            },
+        )
 
     def test_envelope_uses_hourly_maximum_load_and_minimum_pv(self):
         payload = request_payload()

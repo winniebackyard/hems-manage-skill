@@ -26,3 +26,5 @@ jobs:
         run: python scripts/doctor.py --deep
       - name: Generate workflow examples
         run: python scripts/generate_examples.py --output-dir /tmp/hems-examples
+      - name: Run task-level quality rubric
+        run: python scripts/evaluate_skill.py

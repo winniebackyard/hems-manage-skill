@@ -653,6 +653,15 @@ def robust_plan(payload: Any) -> dict[str, Any]:
         "schema_version": OUTPUT_SCHEMA_VERSION,
         "input_schema_version": schema_version,
         "mode": "advisory_only",
+        "battery_context": (
+            None
+            if payload.get("battery") is None
+            else {
+                "capacity_kwh": float(payload["battery"]["capacity_kwh"]),
+                "min_soc_kwh": float(payload["battery"]["min_soc_kwh"]),
+                "max_soc_kwh": float(payload["battery"]["max_soc_kwh"]),
+            }
+        ),
         "planning_context": {
             "start": context["start"].isoformat(),
             "timezone": context["timezone"],

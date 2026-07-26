@@ -9,11 +9,11 @@ import csv
 import json
 import math
 import sys
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
@@ -21,11 +21,11 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from timeseries.validate import POWER_FIELDS, validate_timeseries  # noqa: E402
 
-
 MAPPING_SCHEMA_VERSION = "hems-ingestion-mapping-v1"
 ADAPTER_SCHEMA_VERSION = "hems-ingestion-v1"
 TIMESERIES_SCHEMA_VERSION = "hems-timeseries-v1"
 POWER_UNIT_SCALE = {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
+ENERGY_UNIT_SCALE_WH = {"Wh": 1.0, "kWh": 1000.0, "MWh": 1_000_000.0}
 MAPPING_FIELDS = {
     "schema_version",
     "source_type",
@@ -43,7 +43,7 @@ MAPPING_FIELDS = {
     "resample",
 }
 TIMESTAMP_FIELDS = {"field", "format", "timezone"}
-CHANNEL_FIELDS = {"source", "unit"}
+CHANNEL_FIELDS = {"source", "unit", "measurement"}
 RESAMPLE_FIELDS = {"start", "end", "interval_minutes", "max_age_minutes"}
 DEFAULT_MISSING_VALUES = {"", "null", "none", "unknown", "unavailable"}
 
@@ -98,14 +98,33 @@ def _mapping(raw: Any) -> dict[str, Any]:
         _reject_unknown(spec, CHANNEL_FIELDS, path)
         source = spec.get("source")
         unit = spec.get("unit")
+        measurement = spec.get("measurement", "power")
         if not isinstance(source, str) or not source.strip():
             raise IngestionError(f"{path}.source must be a non-empty string")
         if source in sources:
             raise IngestionError(f"source is mapped more than once: {source}")
-        if unit not in POWER_UNIT_SCALE:
-            raise IngestionError(f"{path}.unit must be W, kW, or MW")
+        if measurement not in {"power", "cumulative_energy"}:
+            raise IngestionError(
+                f"{path}.measurement must be power or cumulative_energy"
+            )
+        if measurement == "power" and unit not in POWER_UNIT_SCALE:
+            raise IngestionError(f"{path}.unit must be W, kW, or MW for power")
+        if measurement == "cumulative_energy":
+            if source_type != "home_assistant_history":
+                raise IngestionError(
+                    f"{path}.measurement cumulative_energy is only supported "
+                    "for Home Assistant history"
+                )
+            if unit not in ENERGY_UNIT_SCALE_WH:
+                raise IngestionError(
+                    f"{path}.unit must be Wh, kWh, or MWh for cumulative_energy"
+                )
         sources.add(source)
-        normalized_channels[target] = {"source": source, "unit": unit}
+        normalized_channels[target] = {
+            "source": source,
+            "unit": unit,
+            "measurement": measurement,
+        }
     result = dict(raw)
     result["schema_version"] = version
     result["source_id"] = source_id.strip()
@@ -181,6 +200,20 @@ def _power(value: Any, unit: str, path: str, missing: set[str]) -> float | None:
     return number * POWER_UNIT_SCALE[unit]
 
 
+def _energy_wh(value: Any, unit: str, path: str, missing: set[str]) -> float | None:
+    if value is None or (isinstance(value, str) and value.strip().lower() in missing):
+        return None
+    if isinstance(value, bool):
+        raise IngestionError(f"{path} must be numeric or a configured missing value")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise IngestionError(f"{path} must be numeric or a configured missing value") from exc
+    if not math.isfinite(number) or number < 0:
+        raise IngestionError(f"{path} must be finite and non-negative")
+    return number * ENERGY_UNIT_SCALE_WH[unit]
+
+
 def _base_output(mapping: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "schema_version": TIMESERIES_SCHEMA_VERSION,
@@ -206,16 +239,33 @@ def _missing_values(mapping: Mapping[str, Any]) -> set[str]:
 
 
 def _transformations(mapping: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "target": target,
-            "source": spec["source"],
-            "source_unit": spec["unit"],
-            "target_unit": "W",
-            "scale": POWER_UNIT_SCALE[spec["unit"]],
-        }
-        for target, spec in sorted(mapping["channels"].items())
-    ]
+    transformations = []
+    for target, spec in sorted(mapping["channels"].items()):
+        if spec["measurement"] == "power":
+            transformations.append(
+                {
+                    "target": target,
+                    "source": spec["source"],
+                    "measurement": "power",
+                    "operation": "unit_scale",
+                    "source_unit": spec["unit"],
+                    "target_unit": "W",
+                    "scale": POWER_UNIT_SCALE[spec["unit"]],
+                }
+            )
+        else:
+            transformations.append(
+                {
+                    "target": target,
+                    "source": spec["source"],
+                    "measurement": "cumulative_energy",
+                    "operation": "interval_delta_to_average_power",
+                    "source_unit": spec["unit"],
+                    "target_unit": "W",
+                    "energy_scale_to_wh": ENERGY_UNIT_SCALE_WH[spec["unit"]],
+                }
+            )
+    return transformations
 
 
 def _attach_provenance(
@@ -424,15 +474,45 @@ def normalize_home_assistant(payload: Any, raw_mapping: Any) -> dict[str, Any]:
         observed_device_classes = {
             item["device_class"] for item in records if item["device_class"] is not None
         }
-        if observed_state_classes & {"total", "total_increasing"}:
-            raise IngestionError(
-                f"{spec['source']} is an accumulating sensor; import power measurements, not energy totals"
+        if spec["measurement"] == "power":
+            if observed_state_classes & {"total", "total_increasing"}:
+                raise IngestionError(
+                    f"{spec['source']} is an accumulating sensor; configure "
+                    "measurement cumulative_energy or import power measurements"
+                )
+            if "energy" in observed_device_classes:
+                raise IngestionError(
+                    f"{spec['source']} has device_class energy; it cannot be "
+                    "mapped to instantaneous power"
+                )
+        else:
+            if not observed_state_classes & {"total", "total_increasing"}:
+                raise IngestionError(
+                    f"{spec['source']} cumulative_energy requires Home Assistant "
+                    "state_class total or total_increasing"
+                )
+            if observed_device_classes != {"energy"}:
+                raise IngestionError(
+                    f"{spec['source']} cumulative_energy requires device_class energy"
+                )
+        if (
+            spec["measurement"] == "cumulative_energy"
+            and observed_units != {spec["unit"]}
+        ):
+            values = (
+                ", ".join(sorted(str(item) for item in observed_units))
+                if observed_units
+                else "none"
             )
-        if "energy" in observed_device_classes:
             raise IngestionError(
-                f"{spec['source']} has device_class energy; it cannot be mapped to instantaneous power"
+                f"{spec['source']} observed unit(s) {values} do not match "
+                f"configured {spec['unit']}"
             )
-        if observed_units and observed_units != {spec["unit"]}:
+        if (
+            spec["measurement"] == "power"
+            and observed_units
+            and observed_units != {spec["unit"]}
+        ):
             values = ", ".join(sorted(str(item) for item in observed_units))
             raise IngestionError(
                 f"{spec['source']} observed unit(s) {values} do not match configured {spec['unit']}"
@@ -448,30 +528,116 @@ def normalize_home_assistant(payload: Any, raw_mapping: Any) -> dict[str, Any]:
     result["period_end"] = end_utc.isoformat()
     stale_by_channel = {field: 0 for field in targets}
     missing_by_channel = {field: 0 for field in targets}
+    energy_reset_by_channel = {
+        field: 0
+        for field, data in targets.items()
+        if data["spec"]["measurement"] == "cumulative_energy"
+    }
+    ambiguous_energy_timing_by_channel = {
+        field: 0
+        for field, data in targets.items()
+        if data["spec"]["measurement"] == "cumulative_energy"
+    }
     points = []
     count = int(round(quotient))
     for offset in range(count):
         cursor = start_utc + timedelta(seconds=offset * interval_seconds)
+        interval_end = cursor + timedelta(seconds=interval_seconds)
         point: dict[str, Any] = {"timestamp": cursor.isoformat()}
         for target, data in targets.items():
-            index = bisect.bisect_right(data["timestamps"], cursor) - 1
+            start_index = bisect.bisect_right(data["timestamps"], cursor) - 1
             value = None
-            if index >= 0:
-                record = data["records"][index]
-                age_minutes = (cursor - record["timestamp"]).total_seconds() / 60
-                if age_minutes <= max_age_minutes:
-                    value = _power(
-                        record["state"],
-                        data["spec"]["unit"],
-                        f"{data['spec']['source']} at {record['timestamp'].isoformat()}",
-                        missing,
-                    )
-                    if value is None:
-                        missing_by_channel[target] += 1
-                else:
-                    stale_by_channel[target] += 1
+            if data["spec"]["measurement"] == "power":
+                if start_index >= 0:
+                    record = data["records"][start_index]
+                    age_minutes = (
+                        cursor - record["timestamp"]
+                    ).total_seconds() / 60
+                    if age_minutes <= max_age_minutes:
+                        value = _power(
+                            record["state"],
+                            data["spec"]["unit"],
+                            f"{data['spec']['source']} at "
+                            f"{record['timestamp'].isoformat()}",
+                            missing,
+                        )
+                    else:
+                        stale_by_channel[target] += 1
+                if value is None:
+                    missing_by_channel[target] += 1
             else:
-                missing_by_channel[target] += 1
+                end_index = (
+                    bisect.bisect_right(data["timestamps"], interval_end) - 1
+                )
+                boundary_indexes = (start_index, end_index)
+                if min(boundary_indexes) < 0:
+                    missing_by_channel[target] += 1
+                else:
+                    start_record = data["records"][start_index]
+                    end_record = data["records"][end_index]
+                    start_age = (
+                        cursor - start_record["timestamp"]
+                    ).total_seconds() / 60
+                    end_age = (
+                        interval_end - end_record["timestamp"]
+                    ).total_seconds() / 60
+                    if max(start_age, end_age) > max_age_minutes:
+                        stale_by_channel[target] += 1
+                        missing_by_channel[target] += 1
+                    else:
+                        interval_values = []
+                        for record_index in range(start_index, end_index + 1):
+                            record = data["records"][record_index]
+                            interval_values.append(
+                                _energy_wh(
+                                    record["state"],
+                                    data["spec"]["unit"],
+                                    f"{data['spec']['source']} at "
+                                    f"{record['timestamp'].isoformat()}",
+                                    missing,
+                                )
+                            )
+                        has_missing = any(
+                            item is None for item in interval_values
+                        )
+                        has_reset = any(
+                            later < earlier
+                            for earlier, later in zip(
+                                interval_values, interval_values[1:]
+                            )
+                            if earlier is not None and later is not None
+                        )
+                        has_ambiguous_timing = any(
+                            later_value > earlier_value
+                            and (
+                                later_record["timestamp"]
+                                - earlier_record["timestamp"]
+                            ).total_seconds()
+                            > interval_seconds + 1e-9
+                            for earlier_record, later_record, earlier_value, later_value
+                            in zip(
+                                data["records"][start_index:end_index],
+                                data["records"][start_index + 1 : end_index + 1],
+                                interval_values,
+                                interval_values[1:],
+                            )
+                            if earlier_value is not None
+                            and later_value is not None
+                        )
+                        if has_missing:
+                            missing_by_channel[target] += 1
+                        elif has_reset:
+                            energy_reset_by_channel[target] += 1
+                            missing_by_channel[target] += 1
+                        elif has_ambiguous_timing:
+                            ambiguous_energy_timing_by_channel[target] += 1
+                            missing_by_channel[target] += 1
+                        else:
+                            start_wh = interval_values[0]
+                            end_wh = interval_values[-1]
+                            value = (end_wh - start_wh) / (
+                                interval_seconds / 3600
+                            )
             point[target] = value
         points.append(point)
     result["points"] = points
@@ -480,6 +646,13 @@ def normalize_home_assistant(payload: Any, raw_mapping: Any) -> dict[str, Any]:
         warnings.append("stale_states_were_not_carried_forward")
     if any(missing_by_channel.values()):
         warnings.append("unavailable_states_were_preserved_as_missing")
+    if any(energy_reset_by_channel.values()):
+        warnings.append("cumulative_energy_resets_were_preserved_as_missing")
+    if any(ambiguous_energy_timing_by_channel.values()):
+        warnings.append(
+            "cumulative_energy_changes_spanning_multiple_intervals_"
+            "were_preserved_as_missing"
+        )
     return _attach_provenance(
         result,
         mapping,
@@ -488,7 +661,11 @@ def normalize_home_assistant(payload: Any, raw_mapping: Any) -> dict[str, Any]:
         quality={
             "missing_by_channel": missing_by_channel,
             "stale_by_channel": stale_by_channel,
-            "resample_method": "previous_with_max_age",
+            "energy_reset_by_channel": energy_reset_by_channel,
+            "ambiguous_energy_timing_by_channel": (
+                ambiguous_energy_timing_by_channel
+            ),
+            "resample_method": "previous_with_max_age_and_interval_energy_delta",
             "max_age_minutes": max_age_minutes,
         },
         warnings=warnings,
